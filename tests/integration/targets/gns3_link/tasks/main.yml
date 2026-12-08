@@ -1,0 +1,147 @@
+---
+- name: Test gns3_link
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-link
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - name: Two PCs and a switch
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: "{{ item.name }}"
+        template: "{{ item.template }}"
+      loop:
+        - {name: pc1, template: VPCS}
+        - {name: pc2, template: VPCS}
+        - {name: sw1, template: Ethernet switch}
+
+    - name: Connect (check mode)
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc1, adapter: 0}
+          - {node: sw1, port: Ethernet1}
+      check_mode: true
+      register: r
+
+    - name: Connect
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc1, adapter: 0}
+          - {node: sw1, port: Ethernet1}
+      register: r2
+
+    - name: Connect again, ends the other way round and by name
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: sw1, port: Ethernet1}
+          - {node: pc1, port: Ethernet0}
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.link == {}
+          - r.endpoints[0].port == 'Ethernet0'
+          - r.endpoints[1].port_number == 1
+          - r2 is changed
+          - r2.link.link_id is defined
+          - r3 is not changed
+          - r3.link.link_id == r2.link.link_id
+
+    - name: A port linked elsewhere is refused
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc1, port: Ethernet0}
+          - {node: sw1, port: Ethernet2}
+      register: r
+      ignore_errors: true
+
+    - name: An unknown port name is refused
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc2, port: eth9}
+          - {node: sw1, port: Ethernet2}
+      register: r2
+      ignore_errors: true
+
+    - name: Port and adapter together are refused
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc2, port: Ethernet0, adapter: 0}
+          - {node: sw1, port: Ethernet2}
+      register: r3
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - r.reason == 'port_in_use' or 'in use' in r.msg
+          - r2 is failed
+          - "'eth9' in r2.msg"
+          - r3 is failed
+
+    - name: Second link
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc2, port: Ethernet0}
+          - {node: sw1, port: Ethernet2}
+      register: r
+
+    - ansible.builtin.assert:
+        that: r is changed
+
+    - name: Disconnect
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc1, port: Ethernet0}
+          - {node: sw1, port: Ethernet1}
+        state: absent
+      register: r
+
+    - name: Disconnect again
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc1, port: Ethernet0}
+          - {node: sw1, port: Ethernet1}
+        state: absent
+      register: r2
+
+    - name: Project links
+      chistokhinsv.gns3v3.gns3_info:
+        gather: []
+        project: "{{ project }}"
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - info.links | length == 1
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

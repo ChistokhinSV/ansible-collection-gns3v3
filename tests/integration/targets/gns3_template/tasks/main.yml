@@ -1,0 +1,128 @@
+---
+- name: Test gns3_template
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    template: ansible-it-vpcs
+    copy: ansible-it-vpcs-copy
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ template }}", "{{ copy }}"]
+
+    - name: Create (check mode)
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ template }}"
+        template_type: vpcs
+        properties:
+          default_name_format: "IT-{0}"
+      check_mode: true
+      register: r
+
+    - name: Create
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ template }}"
+        template_type: vpcs
+        properties:
+          default_name_format: "IT-{0}"
+      register: r2
+
+    - name: Create again
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ template }}"
+        template_type: vpcs
+        properties:
+          default_name_format: "IT-{0}"
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.template == {}
+          - r2 is changed
+          - r2.template.template_type == 'vpcs'
+          - r2.template.default_name_format == 'IT-{0}'
+          - r2.template.builtin is false
+          - r3 is not changed
+
+    - name: Change a setting
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ template }}"
+        properties:
+          category: switch
+      diff: true
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.template.category == 'switch'
+          - r.diff.after.category == 'switch'
+
+    - name: A missing template without a type fails
+      chistokhinsv.gns3v3.gns3_template:
+        name: ansible-it-never
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'template_type' in r.msg"
+
+    - name: Copy
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ copy }}"
+        clone_from: "{{ template }}"
+        properties:
+          default_name_format: "COPY-{0}"
+      register: r
+
+    - name: Copy again
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ copy }}"
+        clone_from: "{{ template }}"
+        properties:
+          default_name_format: "COPY-{0}"
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.template.name == copy
+          - r.template.category == 'switch'
+          - r.template.default_name_format == 'COPY-{0}'
+          - r2 is not changed
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ template }}", "{{ copy }}"]
+      register: r
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ template }}"
+        state: absent
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r.results | selectattr('changed') | list | length == 2
+          - r2 is not changed
+
+  always:
+    - name: Remove test templates
+      chistokhinsv.gns3v3.gns3_template:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ template }}", "{{ copy }}"]
+      ignore_errors: true

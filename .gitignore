@@ -1,0 +1,16 @@
+# Build and test output
+*.tar.gz
+tests/output/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Credentials for integration tests (see tests/integration/integration_config.yml.template)
+tests/integration/integration_config.yml
+.env
+
+# Editors
+.vscode/
+.idea/

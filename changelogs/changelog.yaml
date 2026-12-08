@@ -1,0 +1,47 @@
+ancestor: null
+releases:
+  0.1.0:
+    changes:
+      release_summary: First release. Modules for GNS3 v3 projects, nodes, links,
+        snapshots, templates, images, project and node files and drawings, plus an
+        inventory plugin for lab nodes.
+    fragments:
+    - 0.1.0.yml
+    modules:
+    - description: Add, change and remove shapes and text on a GNS3 project canvas.
+      name: gns3_drawing
+      namespace: ''
+    - description: Upload, create and delete disk images on a GNS3 server.
+      name: gns3_image
+      namespace: ''
+    - description: Read the GNS3 server version, computes, projects, templates and
+        images, and one project's contents.
+      name: gns3_info
+      namespace: ''
+    - description: Connect and disconnect ports of GNS3 nodes.
+      name: gns3_link
+      namespace: ''
+    - description: Create, change, start, stop and delete nodes of a GNS3 project.
+      name: gns3_node
+      namespace: ''
+    - description: Write and fetch files of a GNS3 node.
+      name: gns3_node_file
+      namespace: ''
+    - description: Create, delete, open, close and export GNS3 projects.
+      name: gns3_project
+      namespace: ''
+    - description: Write and fetch files in a GNS3 project folder.
+      name: gns3_project_file
+      namespace: ''
+    - description: Create, delete and restore snapshots of a GNS3 project.
+      name: gns3_snapshot
+      namespace: ''
+    - description: Create, change and delete GNS3 templates.
+      name: gns3_template
+      namespace: ''
+    plugins:
+      inventory:
+      - description: Nodes of GNS3 projects as inventory hosts.
+        name: gns3
+        namespace: null
+    release_date: '2026-12-08'

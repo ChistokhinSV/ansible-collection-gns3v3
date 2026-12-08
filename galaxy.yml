@@ -1,0 +1,32 @@
+namespace: chistokhinsv
+name: gns3v3
+version: 0.1.0
+readme: README.md
+authors:
+  - Sergei Chistokhin
+description: >-
+  Manage GNS3 v3 network labs through the GNS3 v3 API: projects, nodes, links,
+  snapshots, templates, images, project and node files, drawings, and a
+  dynamic inventory of lab nodes.
+license:
+  - GPL-3.0-or-later
+tags:
+  - gns3
+  - networking
+  - lab
+  - simulation
+  - infrastructure
+dependencies: {}
+repository: https://github.com/ChistokhinSV/ansible-collection-gns3v3
+documentation: https://github.com/ChistokhinSV/ansible-collection-gns3v3#readme
+homepage: https://github.com/ChistokhinSV/ansible-collection-gns3v3
+issues: https://github.com/ChistokhinSV/ansible-collection-gns3v3/issues
+build_ignore:
+  - .gitattributes
+  - .gitignore
+  - .github
+  - dev
+  - justfile
+  - '*.tar.gz'
+  - tests/output
+  - tests/integration/integration_config.yml

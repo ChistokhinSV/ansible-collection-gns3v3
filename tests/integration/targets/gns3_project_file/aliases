@@ -1,0 +1,2 @@
+# Needs a GNS3 v3 server (tests/integration/integration_config.yml); creates and removes ansible-it-* objects
+unsupported

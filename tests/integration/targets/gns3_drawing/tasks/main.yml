@@ -1,0 +1,174 @@
+---
+- name: Test gns3_drawing
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-drawing
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - name: Box (check mode)
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: box
+        shape: rectangle
+        x: -200
+        y: -100
+        width: 400
+        height: 200
+        fill: '#e8f4ff'
+      check_mode: true
+      register: r
+
+    - name: Box
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: box
+        shape: rectangle
+        x: -200
+        y: -100
+        width: 400
+        height: 200
+        fill: '#e8f4ff'
+      register: r2
+
+    - name: Box again
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: box
+        shape: rectangle
+        x: -200
+        y: -100
+        width: 400
+        height: 200
+        fill: '#e8f4ff'
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.drawing == {}
+          - r2 is changed
+          - "'data-name=\"box\"' in r2.drawing.svg"
+          - r2.drawing.x == -200
+          - r2.drawing.z == 0
+          - r3 is not changed
+
+    - name: Label, ellipse, line and raw SVG
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: "{{ item.name }}"
+        shape: "{{ item.shape }}"
+        text: "{{ item.text | default(omit) }}"
+        rx: "{{ item.rx | default(omit) }}"
+        ry: "{{ item.ry | default(omit) }}"
+        dx: "{{ item.dx | default(omit) }}"
+        dy: "{{ item.dy | default(omit) }}"
+        svg: "{{ item.svg | default(omit) }}"
+        x: 10
+        y: 20
+      loop:
+        - {name: label, shape: text, text: Area <0> & more}
+        - {name: circle, shape: ellipse, rx: 30, ry: 30}
+        - {name: line, shape: line, dx: -50, dy: 25}
+        - {name: raw, shape: svg, svg: '<svg width="10" height="10"><rect width="10" height="10"/></svg>'}
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r.results | selectattr('changed') | list | length == 4
+          - r.results[0].drawing.z == 1
+
+    - name: Move the label only
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: label
+        x: 50
+      diff: true
+      register: r
+
+    - name: Change the label text
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: label
+        shape: text
+        text: Area 1
+        x: 50
+        y: 20
+      register: r2
+
+    - name: Project drawings
+      chistokhinsv.gns3v3.gns3_info:
+        gather: []
+        project: "{{ project }}"
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.drawing.x == 50
+          - "r.diff.before == {'x': 10}"
+          - r2 is changed
+          - "'Area 1' in r2.drawing.svg"
+          - info.drawings | map(attribute='name') | sort == ['box', 'circle', 'label', 'line', 'raw']
+
+    - name: Change by id
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        drawing_id: "{{ r2.drawing.drawing_id }}"
+        locked: true
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.drawing.locked is true
+
+    - name: A new drawing needs a shape
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: nothing
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'give shape' in r.msg"
+
+    - name: Remove
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: "{{ item }}"
+        state: absent
+      loop: [box, circle, label, line, raw]
+      register: r
+
+    - name: Remove again
+      chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: box
+        state: absent
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r.results | selectattr('changed') | list | length == 5
+          - r2 is not changed
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

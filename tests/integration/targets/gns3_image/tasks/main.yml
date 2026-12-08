@@ -1,0 +1,140 @@
+---
+# Touches only the two ansible-it-* images it creates. Never prunes or installs images:
+# those act on the whole server.
+- name: Test gns3_image
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    blank: ansible-it-blank.qcow2
+    uploaded: ansible-it-upload.qcow2
+    local: "{{ output_dir }}/ansible-it-upload.qcow2"
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ blank }}", "{{ uploaded }}"]
+
+    - name: Empty disk (check mode)
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ blank }}"
+        create:
+          size: 16
+      check_mode: true
+      register: r
+
+    - name: Empty disk
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ blank }}"
+        create:
+          size: 16
+      register: r2
+
+    - name: Empty disk again
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ blank }}"
+        create:
+          size: 16
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.image == {}
+          - r2 is changed
+          - r2.image.image_type == 'qemu'
+          - r3 is not changed
+
+    # GNS3 tells a qcow2 image by its magic bytes
+    - name: A local qcow2-looking file
+      ansible.builtin.shell: printf 'QFI\373' > {{ local | quote }} && head -c 65536 /dev/urandom >> {{ local | quote }}
+      changed_when: true
+
+    - name: Upload
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ uploaded }}"
+        src: "{{ local }}"
+      register: r
+
+    - name: Upload again
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ uploaded }}"
+        src: "{{ local }}"
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.image.image_size == 65540
+          - r2 is not changed
+
+    - name: Change the local file
+      ansible.builtin.shell: head -c 1024 /dev/urandom >> {{ local | quote }}
+      changed_when: true
+
+    - name: Different file, no force
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ uploaded }}"
+        src: "{{ local }}"
+      register: r
+
+    - name: Different file, force
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ uploaded }}"
+        src: "{{ local }}"
+        force: true
+      register: r2
+
+    - name: Same file again
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ uploaded }}"
+        src: "{{ local }}"
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.warnings | length == 1
+          - r2 is changed
+          - r2.image.image_size == 66564
+          - r3 is not changed
+
+    - name: Missing image without src or create fails
+      chistokhinsv.gns3v3.gns3_image:
+        path: ansible-it-never.qcow2
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that: r is failed
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ blank }}", "{{ uploaded }}"]
+      register: r
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ blank }}"
+        state: absent
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r.results | selectattr('changed') | list | length == 2
+          - r2 is not changed
+
+  always:
+    - name: Remove test images
+      chistokhinsv.gns3v3.gns3_image:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ blank }}", "{{ uploaded }}"]
+      ignore_errors: true

@@ -1,0 +1,113 @@
+---
+- name: Test gns3_snapshot
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-snapshot
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+
+    - name: Snapshot (check mode)
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: baseline
+      check_mode: true
+      register: r
+
+    - name: Snapshot
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: baseline
+      register: r2
+
+    - name: Snapshot again
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: baseline
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.snapshot == {}
+          - r2 is changed
+          - r2.snapshot.name == 'baseline'
+          - r3 is not changed
+
+    - name: Change the project after the snapshot
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc2
+        template: VPCS
+
+    - name: Restore
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: baseline
+        state: restored
+      register: r
+
+    - name: Nodes after the restore
+      chistokhinsv.gns3v3.gns3_info:
+        gather: []
+        project: "{{ project }}"
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.status == 'opened'
+          - r.snapshot.name == 'baseline'
+          - info.nodes | map(attribute='name') | list == ['pc1']
+
+    - name: Restoring a missing snapshot fails
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: nope
+        state: restored
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that: r is failed
+
+    - name: Delete (the id changed with the restore; found by name)
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: baseline
+        state: absent
+      register: r
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ project }}"
+        name: baseline
+        state: absent
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

@@ -1,0 +1,211 @@
+---
+- name: Test gns3_project
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-project
+    copy: ansible-it-project-copy
+    imported: ansible-it-project-import
+    archive: "{{ output_dir }}/ansible-it-project.gns3project"
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ project }}", "{{ copy }}", "{{ imported }}"]
+
+    - name: Create (check mode)
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+      check_mode: true
+      register: r
+
+    - name: Nothing created in check mode
+      chistokhinsv.gns3v3.gns3_info:
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - project not in (info.projects | map(attribute='name'))
+
+    - name: Create
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.name == project
+          - r.project.status == 'opened'
+
+    - name: Create again
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+      register: r
+
+    - ansible.builtin.assert:
+        that: r is not changed
+
+    - name: Change settings
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        auto_close: false
+        grid_size: 100
+        variables:
+          - {name: site, value: lab1}
+      diff: true
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.auto_close is false
+          - r.project.grid_size == 100
+          - "r.project.variables == [{'name': 'site', 'value': 'lab1'}]"
+          - r.diff.after.grid_size == 100
+
+    - name: Same settings again
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        auto_close: false
+        grid_size: 100
+        variables:
+          - {name: site, value: lab1}
+      register: r
+
+    - ansible.builtin.assert:
+        that: r is not changed
+
+    - name: Close
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: closed
+      register: r
+
+    - name: Close again
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: closed
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.status == 'closed'
+          - r2 is not changed
+
+    - name: Open
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.status == 'opened'
+
+    - name: Export
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: exported
+        dest: "{{ archive }}"
+        compression: zip
+      register: r
+
+    - name: Export again, archive exists
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: exported
+        dest: "{{ archive }}"
+      register: r2
+
+    - name: Export with force
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: exported
+        dest: "{{ archive }}"
+        force: true
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.size > 0
+          - r2 is not changed
+          - r3 is changed
+
+    - name: Copy the project
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ copy }}"
+        clone_from: "{{ project }}"
+      register: r
+
+    - name: Copy again
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ copy }}"
+        clone_from: "{{ project }}"
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.name == copy
+          - r.project.project_id != (info.projects | default([]) | map(attribute='project_id') | first | default(''))
+          - r2 is not changed
+
+    - name: Import the archive
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ imported }}"
+        import_from: "{{ archive }}"
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.project.name == imported
+          - r.project.status == 'closed'
+
+    - name: Import from a missing file fails
+      chistokhinsv.gns3v3.gns3_project:
+        name: ansible-it-project-never
+        import_from: "{{ output_dir }}/missing.gns3project"
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'no such file' in r.msg"
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      register: r
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+
+  always:
+    - name: Remove test projects
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ project }}", "{{ copy }}", "{{ imported }}"]
+      ignore_errors: true

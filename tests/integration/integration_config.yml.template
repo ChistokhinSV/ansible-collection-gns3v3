@@ -1,0 +1,7 @@
+# Copy to integration_config.yml (gitignored) for ansible-test integration outside the dev
+# image; dev/run.sh integration writes it from GNS3_* environment variables.
+gns3_host: 192.0.2.10
+gns3_port: 80
+gns3_user: admin
+gns3_password: change-me
+gns3_use_https: false

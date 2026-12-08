@@ -1,0 +1,352 @@
+# Copyright: (c) 2026, Sergei Chistokhin
+# GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Shared code of the chistokhinsv.gns3v3 modules.
+
+Modules import gns3v3 names from here, never from gns3v3 itself: the import is
+guarded, so a host without gns3v3 gets a clear message instead of a traceback.
+"""
+
+from __future__ import annotations
+
+import os
+import traceback
+from typing import Any
+
+from ansible.module_utils.basic import AnsibleModule, env_fallback, missing_required_lib
+from ansible.module_utils.common.text.converters import to_native
+
+GNS3V3_MIN_VERSION = "0.4.0"
+
+# Names the modules import from here (some come from gns3v3 unchanged)
+__all__ = [
+    "GNS3APIError",
+    "GNS3AmbiguousNameError",
+    "GNS3Error",
+    "GNS3LinkError",
+    "GNS3Module",
+    "GNS3NotFoundError",
+    "FILE_ARGUMENT_SPEC",
+    "FILE_MODES",
+    "HAS_GNS3V3",
+    "changed_properties",
+    "changed_values",
+    "drawing_name",
+    "ellipse_svg",
+    "error_details",
+    "gns3_argument_spec",
+    "line_svg",
+    "node_property",
+    "rectangle_svg",
+    "set_drawing_name",
+    "sync_file",
+    "text_svg",
+]
+
+try:
+    import gns3v3
+    from gns3v3 import (
+        GNS3AmbiguousNameError,
+        GNS3APIError,
+        GNS3Client,
+        GNS3Error,
+        GNS3LinkError,
+        GNS3NotFoundError,
+    )
+    from gns3v3.drawings import (
+        drawing_name,
+        ellipse_svg,
+        line_svg,
+        rectangle_svg,
+        set_drawing_name,
+        text_svg,
+    )
+    from gns3v3.nodes import changed_properties, node_property
+except ImportError:
+    HAS_GNS3V3 = False
+    GNS3V3_IMPORT_ERROR: str | None = traceback.format_exc()
+
+    # Stand-ins so modules can name them in except clauses; GNS3Module fails
+    # before any of them could be raised.
+    class GNS3Error(Exception):  # type: ignore[no-redef]
+        pass
+
+    class GNS3APIError(GNS3Error):  # type: ignore[no-redef]
+        pass
+
+    class GNS3NotFoundError(GNS3APIError):  # type: ignore[no-redef]
+        pass
+
+    class GNS3AmbiguousNameError(GNS3Error):  # type: ignore[no-redef]
+        pass
+
+    class GNS3LinkError(GNS3Error):  # type: ignore[no-redef]
+        pass
+
+    drawing_name = set_drawing_name = None  # type: ignore[assignment]
+    ellipse_svg = line_svg = rectangle_svg = text_svg = None  # type: ignore[assignment]
+    changed_properties = node_property = None  # type: ignore[assignment]
+
+else:
+    HAS_GNS3V3 = True
+    GNS3V3_IMPORT_ERROR = None
+
+
+def gns3_argument_spec() -> dict[str, Any]:
+    """Connection options of every module (doc fragment chistokhinsv.gns3v3.gns3)"""
+    return dict(
+        host=dict(type="str", default="localhost", fallback=(env_fallback, ["GNS3_HOST"])),
+        port=dict(type="int", default=80, fallback=(env_fallback, ["GNS3_PORT"])),
+        username=dict(
+            type="str",
+            default="admin",
+            aliases=["user"],
+            fallback=(env_fallback, ["GNS3_USER"]),
+        ),
+        password=dict(type="str", no_log=True, fallback=(env_fallback, ["GNS3_PASSWORD"])),
+        use_https=dict(type="bool", default=False, fallback=(env_fallback, ["GNS3_USE_HTTPS"])),
+        validate_certs=dict(
+            type="bool", default=True, fallback=(env_fallback, ["GNS3_VERIFY_SSL"])
+        ),
+        timeout=dict(type="float", default=30.0),
+    )
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    parts = []
+    for part in version.split("."):
+        digits = ""
+        for char in part:
+            if not char.isdigit():
+                break
+            digits += char
+        parts.append(int(digits or 0))
+    return tuple(parts)
+
+
+def error_details(err: BaseException) -> dict[str, Any]:
+    """What a failed GNS3 call returns besides msg: HTTP status and GNS3's reason"""
+    details: dict[str, Any] = {}
+    if isinstance(err, GNS3APIError):
+        for key, attr in (("status", "status_code"), ("method", "method"), ("path", "path")):
+            try:
+                details[key] = getattr(err, attr)
+            except Exception:  # an error built without request/response
+                pass
+        detail = getattr(err, "detail", None)
+        if detail:
+            details["detail"] = detail
+    reason = getattr(err, "reason", None)
+    if reason:
+        details["reason"] = reason
+    return details
+
+
+class GNS3Module(AnsibleModule):
+    """AnsibleModule with the connection options and a lazily created GNS3Client"""
+
+    def __init__(self, argument_spec: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        spec = gns3_argument_spec()
+        spec.update(argument_spec or {})
+        self._client: Any = None
+        super().__init__(argument_spec=spec, **kwargs)
+        if not HAS_GNS3V3:
+            self.fail_json(msg=missing_required_lib("gns3v3"), exception=GNS3V3_IMPORT_ERROR)
+        found = getattr(gns3v3, "__version__", "0")
+        if _version_tuple(found) < _version_tuple(GNS3V3_MIN_VERSION):
+            self.fail_json(
+                msg="gns3v3 >= %s is required on this host, found %s" % (GNS3V3_MIN_VERSION, found)
+            )
+
+    @property
+    def client(self) -> Any:
+        """Blocking GNS3Client; logs in on its first request"""
+        if self._client is None:
+            params = self.params
+            self._client = GNS3Client(
+                host=params["host"],
+                port=params["port"],
+                username=params["username"],
+                password=params["password"] or "",
+                use_https=params["use_https"],
+                verify_ssl=params["validate_certs"],
+                timeout=params["timeout"],
+            )
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None:
+            client, self._client = self._client, None
+            try:
+                client.close()
+            except Exception:  # closing never hides the result
+                pass
+
+    def exit_json(self, **kwargs: Any) -> None:  # type: ignore[override]
+        self.close()
+        super().exit_json(**kwargs)
+
+    def fail_json(self, msg: str, **kwargs: Any) -> None:  # type: ignore[override]
+        self.close()
+        super().fail_json(msg=msg, **kwargs)
+
+    def fail_gns3(self, err: BaseException, msg: str | None = None, **kwargs: Any) -> None:
+        """Fail with GNS3's answer: status, detail and (for library errors) reason"""
+        text = to_native(err)
+        kwargs.update(error_details(err))
+        self.fail_json(msg="%s: %s" % (msg, text) if msg else text, **kwargs)
+
+    # Lookups shared by the modules
+
+    def find_project(self, ref: str) -> dict[str, Any] | None:
+        """Project by exact name, else by project_id"""
+        project = self.client.find_project(ref)
+        if project is not None:
+            return project
+        for project in self.client.get_projects():
+            if project.get("project_id") == ref:
+                return project
+        return None
+
+    def get_project(self, ref: str) -> dict[str, Any]:
+        """Project by name or id; fails the module when there is none"""
+        project = self.find_project(ref)
+        if project is None:
+            self.fail_json(msg="GNS3 project %r not found" % ref)
+        return project  # type: ignore[return-value]
+
+    def find_node(self, project_id: str, ref: str) -> dict[str, Any] | None:
+        """Node by exact name, else by node_id"""
+        node = self.client.find_node(project_id, ref)
+        if node is not None:
+            return node
+        for node in self.client.get_nodes(project_id):
+            if node.get("node_id") == ref:
+                return node
+        return None
+
+    def get_opened_project(self, ref: str) -> dict[str, Any]:
+        """Project by name or id, which must be opened: GNS3 changes nodes, links and
+        drawings of opened projects only"""
+        project = self.get_project(ref)
+        if project.get("status") != "opened":
+            self.fail_json(
+                msg="GNS3 project %r is %s; open it first (chistokhinsv.gns3v3.gns3_project "
+                "with state=opened)" % (project["name"], project.get("status")),
+                project=project,
+            )
+        return project
+
+    def find_template(self, ref: str) -> dict[str, Any] | None:
+        """Template by exact name, else by template_id"""
+        template = self.client.find_template(ref)
+        if template is not None:
+            return template
+        for template in self.client.get_templates():
+            if template.get("template_id") == ref:
+                return template
+        return None
+
+    def get_node(self, project: dict[str, Any], ref: str) -> dict[str, Any]:
+        node = self.find_node(project["project_id"], ref)
+        if node is None:
+            self.fail_json(msg="Node %r not found in GNS3 project %r" % (ref, project["name"]))
+        return node  # type: ignore[return-value]
+
+
+def changed_values(wanted: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """Keys of wanted whose value differs from current (None in wanted = leave as is)"""
+    return {
+        key: value
+        for key, value in wanted.items()
+        if value is not None and current.get(key) != value
+    }
+
+
+# Files: gns3_project_file and gns3_node_file
+
+DIFF_LIMIT = 1024 * 1024  # bytes; bigger files get no text diff
+
+FILE_ARGUMENT_SPEC = dict(
+    path=dict(type="str", required=True),
+    content=dict(type="str"),
+    src=dict(type="path"),
+    dest=dict(type="path"),
+)
+FILE_MODES = dict(
+    mutually_exclusive=[("content", "src", "dest")],
+    required_one_of=[("content", "src", "dest")],
+)
+
+
+def _read(path: str) -> bytes:
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def _text(data: bytes | None) -> str | None:
+    if data is None or len(data) > DIFF_LIMIT:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def sync_file(module: GNS3Module, download: Any, upload: Any) -> dict[str, Any]:
+    """Upload content/src when it differs from the GNS3 copy, or fetch the GNS3 copy to dest
+
+    download(local_path) saves the GNS3 copy (GNS3NotFoundError when there is none);
+    upload(data) writes it.
+    """
+    params = module.params
+    result: dict[str, Any] = {"changed": False, "path": params["path"]}
+    remote_copy = os.path.join(module.tmpdir, "gns3-file")
+    try:
+        download(remote_copy)
+        current: bytes | None = _read(remote_copy)
+    except GNS3NotFoundError:
+        current = None
+
+    if params["dest"] is not None:
+        if current is None:
+            module.fail_json(msg="%s not found on the GNS3 server" % params["path"])
+        dest = params["dest"]
+        old = _read(dest) if os.path.isfile(dest) else None
+        result.update(dest=dest, size=len(current), checksum=module.sha1(remote_copy))
+        if old != current:
+            result["changed"] = True
+            if not module.check_mode:
+                parent = os.path.dirname(os.path.abspath(dest))
+                if not os.path.isdir(parent):
+                    module.fail_json(msg="dest: folder %s does not exist" % parent)
+                module.atomic_move(remote_copy, os.path.abspath(dest))
+        wanted, before = current, old
+    else:
+        if params["content"] is not None:
+            wanted = params["content"].encode("utf-8")
+        else:
+            if not os.path.isfile(params["src"]):
+                module.fail_json(msg="src: no such file: %s" % params["src"])
+            wanted = _read(params["src"])
+        result["size"] = len(wanted)
+        before = current
+        if current != wanted:
+            result["changed"] = True
+            if not module.check_mode:
+                try:
+                    upload(wanted)
+                except GNS3NotFoundError as err:
+                    # GNS3 creates no folders: a write into a missing one answers 404
+                    module.fail_gns3(
+                        err,
+                        msg="Cannot write %s; its folder must exist on the GNS3 server"
+                        % params["path"],
+                    )
+
+    if result["changed"] and module._diff:
+        before_text, after_text = _text(before), _text(wanted)
+        if (before is None or before_text is not None) and after_text is not None:
+            result["diff"] = {"before": before_text or "", "after": after_text}
+    return result

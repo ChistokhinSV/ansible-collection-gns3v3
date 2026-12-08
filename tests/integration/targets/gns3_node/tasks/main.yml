@@ -1,0 +1,272 @@
+---
+- name: Test gns3_node
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-node
+  block:
+    - name: Fresh project
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - name: Node in a missing project fails
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'not found' in r.msg"
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - name: Create (check mode)
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+        x: -100
+        y: 50
+      check_mode: true
+      register: r
+
+    - name: Create
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+        x: -100
+        y: 50
+      register: r2
+
+    - name: Create again
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+        x: -100
+        y: 50
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.node == {}
+          - r2 is changed
+          - r2.node.name == 'pc1'
+          - r2.node.node_type == 'vpcs'
+          - r2.node.x == -100 and r2.node.y == 50
+          - r2.node.status == 'stopped'
+          - r3 is not changed
+
+    - name: Missing node without template fails
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc9
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'give template' in r.msg"
+
+    - name: Move and change a top-level setting
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        x: 0
+        properties:
+          console_auto_start: true
+      diff: true
+      register: r
+
+    - name: Same again
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        x: 0
+        properties:
+          console_auto_start: true
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.node.x == 0
+          - r.node.console_auto_start is true
+          - r.diff.before.x == -100
+          - r.diff.after.x == 0
+          - r2 is not changed
+
+    - name: QEMU node with a nested setting
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: vm1
+        template: Alpine Linux Virt
+        properties:
+          ram: 256
+      register: r
+
+    - name: Change the nested setting
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: vm1
+        properties:
+          ram: 320
+      register: r2
+
+    - name: Same again
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: vm1
+        properties:
+          ram: 320
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.node.properties.ram == 256
+          - r2 is changed
+          - r2.node.properties.ram == 320
+          - r3 is not changed
+
+    - name: A setting the node type does not have fails
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        properties:
+          ansible_it_nonsense: 1
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'ansible_it_nonsense' in r.unapplied"
+
+    - name: Start (check mode)
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: started
+      check_mode: true
+      register: r
+
+    - name: Start
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: started
+        wait_timeout: 60
+      register: r2
+
+    - name: Start again
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: started
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r2.node.status == 'started'
+          - r3 is not changed
+
+    - name: Restart
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: restarted
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.node.status == 'started'
+
+    - name: Stop
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: stopped
+      register: r
+
+    - name: Stop again
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: stopped
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.node.status == 'stopped'
+          - r2 is not changed
+
+    - name: Lock a node
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        properties:
+          locked: true
+
+    - name: Delete (pc1 is locked)
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: "{{ item }}"
+        state: absent
+      loop: [pc1, vm1]
+      register: r
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: absent
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+
+    - name: A closed project is refused
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: closed
+
+    - chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'is closed' in r.msg"
+
+  always:
+    - name: Remove the test project
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

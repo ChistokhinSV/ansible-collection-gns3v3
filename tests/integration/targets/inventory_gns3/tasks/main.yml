@@ -1,0 +1,88 @@
+---
+- name: Test the chistokhinsv.gns3v3.gns3 inventory plugin
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-inventory
+    config: "{{ output_dir }}/it.gns3.yml"
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: "{{ item.name }}"
+        template: "{{ item.template }}"
+      loop:
+        - {name: R1, template: VPCS}
+        - {name: R2, template: VPCS}
+        - {name: sw1, template: Ethernet switch}
+
+    - name: Inventory configuration
+      ansible.builtin.copy:
+        dest: "{{ config }}"
+        mode: "0600"
+        content: |
+          plugin: chistokhinsv.gns3v3.gns3
+          host: {{ gns3_host | to_json }}
+          port: {{ gns3_port | to_json }}
+          username: {{ gns3_user | to_json }}
+          password: {{ gns3_password | to_json }}
+          use_https: {{ gns3_use_https | to_json }}
+          projects:
+            - {{ project }}
+          hostname_format: '{project}_{node}'
+          compose:
+            ansible_host: "{'R1': '192.0.2.1'}.get(gns3_node_name)"
+          groups:
+            routers: gns3_node_name.startswith('R')
+          keyed_groups:
+            - key: gns3_status
+              prefix: status
+
+    - name: Read the inventory
+      ansible.builtin.command: ansible-inventory -i {{ config | quote }} --list
+      register: out
+      changed_when: false
+
+    - name: Parse it
+      ansible.builtin.set_fact:
+        # GNS3 data is untrusted: ansible-inventory writes it as __ansible_unsafe objects
+        inv: "{{ out.stdout | from_json(profile='inventory_legacy') }}"
+        host1: "{{ project }}_R1"
+
+    - ansible.builtin.assert:
+        that:
+          - inv._meta.hostvars | length == 3
+          - inv._meta.hostvars[host1].gns3_node_type == 'vpcs'
+          - inv._meta.hostvars[host1].gns3_project == project
+          - inv._meta.hostvars[host1].gns3_status == 'stopped'
+          - inv._meta.hostvars[host1].gns3_ports == ['Ethernet0']
+          - inv._meta.hostvars[host1].ansible_host == '192.0.2.1'
+          - inv.routers.hosts | sort == [host1, project ~ '_R2']
+          - inv.status_stopped.hosts | sort == [host1, project ~ '_R2']
+          # GNS3 runs built-in switches all the time
+          - inv.status_started.hosts == [project ~ '_sw1']
+          - inv.gns3_type_ethernet_switch.hosts == [project ~ '_sw1']
+          - (inv['gns3_project_' ~ (project | replace('-', '_'))].hosts | length) == 3
+
+  always:
+    - name: Remove the configuration (it holds the password)
+      ansible.builtin.file:
+        path: "{{ config }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

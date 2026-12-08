@@ -1,0 +1,79 @@
+---
+- name: Test gns3_info
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-info
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        template: VPCS
+
+    - chistokhinsv.gns3v3.gns3_drawing:
+        project: "{{ project }}"
+        name: title
+        shape: text
+        text: info test
+
+    - name: Defaults
+      chistokhinsv.gns3v3.gns3_info:
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.version.version is version('3.0', '>=')
+          - project in (r.projects | map(attribute='name'))
+          - r.templates is not defined
+          - r.nodes is not defined
+
+    - name: Everything, one project, check mode
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [version, computes, projects, templates, images]
+        project: "{{ project }}"
+      check_mode: true
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.computes is defined
+          - r.templates | selectattr('name', 'equalto', 'VPCS') | list | length == 1
+          - r.images is defined
+          - r.project.name == project
+          - r.nodes | map(attribute='name') | list == ['pc1']
+          - r.links == []
+          - r.drawings[0].name == 'title'
+          - r.snapshots == []
+
+    - name: Wrong password fails without showing it
+      chistokhinsv.gns3v3.gns3_info:
+        password: ansible-it-wrong-password
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - r.status == 401
+          - "'ansible-it-wrong-password' not in (r | to_json)"
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

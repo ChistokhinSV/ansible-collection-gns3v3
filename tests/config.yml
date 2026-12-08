@@ -1,0 +1,5 @@
+---
+# The modules talk to the GNS3 API and run on the controller (hosts: localhost),
+# so ansible-test checks them only against controller Python versions.
+modules:
+  python_requires: controller

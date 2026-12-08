@@ -1,0 +1,81 @@
+---
+- name: Test gns3_node_file
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-node-file
+    interfaces: |
+      auto eth0
+      iface eth0 inet static
+          address 192.0.2.10
+          netmask 255.255.255.0
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - name: Docker node
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: term1
+        template: webterm
+
+    - name: Write the interfaces file
+      chistokhinsv.gns3v3.gns3_node_file:
+        project: "{{ project }}"
+        node: term1
+        path: etc/network/interfaces
+        content: "{{ interfaces }}"
+      register: r
+
+    - name: Write it again
+      chistokhinsv.gns3v3.gns3_node_file:
+        project: "{{ project }}"
+        node: term1
+        path: etc/network/interfaces
+        content: "{{ interfaces }}"
+      register: r2
+
+    - name: Fetch it
+      chistokhinsv.gns3v3.gns3_node_file:
+        project: "{{ project }}"
+        node: term1
+        path: etc/network/interfaces
+        dest: "{{ output_dir }}/interfaces"
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - r3 is changed
+          - lookup('ansible.builtin.file', output_dir ~ '/interfaces') == interfaces | trim
+
+    - name: An unknown node fails
+      chistokhinsv.gns3v3.gns3_node_file:
+        project: "{{ project }}"
+        node: nope
+        path: etc/hosts
+        dest: "{{ output_dir }}/hosts"
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'not found' in r.msg"
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

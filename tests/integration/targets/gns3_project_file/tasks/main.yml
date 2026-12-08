@@ -1,0 +1,144 @@
+---
+- name: Test gns3_project_file
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-project-file
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - name: Write text (check mode)
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: README.txt
+        content: "Management: 10.0.0.0/24\n"
+      check_mode: true
+      diff: true
+      register: r
+
+    - name: Write text
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: README.txt
+        content: "Management: 10.0.0.0/24\n"
+      register: r2
+
+    - name: Write text again
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: README.txt
+        content: "Management: 10.0.0.0/24\n"
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.before == ''
+          - "'10.0.0.0/24' in r.diff.after"
+          - r2 is changed
+          - r2.size == 24
+          - r3 is not changed
+
+    - name: Change it
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: README.txt
+        content: "Management: 10.0.1.0/24\n"
+      diff: true
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - "'10.0.0.0/24' in r.diff.before"
+
+    - name: A binary local file
+      ansible.builtin.shell: head -c 4096 /dev/urandom > {{ (output_dir ~ '/blob.bin') | quote }}
+      changed_when: true
+
+    - name: Copy it
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: blob.bin
+        src: "{{ output_dir }}/blob.bin"
+      register: r
+
+    - name: Copy it again
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: blob.bin
+        src: "{{ output_dir }}/blob.bin"
+      register: r2
+
+    - name: Fetch it back
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: blob.bin
+        dest: "{{ output_dir }}/blob-back.bin"
+      register: r3
+
+    - name: Fetch it again
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: blob.bin
+        dest: "{{ output_dir }}/blob-back.bin"
+      register: r4
+
+    - name: Compare
+      ansible.builtin.stat:
+        path: "{{ output_dir }}/{{ item }}"
+        checksum_algorithm: sha1
+      loop: [blob.bin, blob-back.bin]
+      register: sums
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - r3 is changed
+          - r4 is not changed
+          - sums.results[0].stat.checksum == sums.results[1].stat.checksum
+          - r3.checksum == sums.results[0].stat.checksum
+
+    - name: Writing into a missing folder fails
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: notes/todo.txt
+        content: x
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'folder must exist' in r.msg"
+
+    - name: Fetching a missing file fails
+      chistokhinsv.gns3v3.gns3_project_file:
+        project: "{{ project }}"
+        path: missing.txt
+        dest: "{{ output_dir }}/missing.txt"
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'not found' in r.msg"
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true
