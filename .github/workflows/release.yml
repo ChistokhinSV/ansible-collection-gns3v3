@@ -1,0 +1,110 @@
+# On a version tag (v1.2.3): test, build, publish to Ansible Galaxy, then create the GitHub
+# release with the tarball and the version's changelog. galaxy.yml's version must match the tag;
+# a version Galaxy already has is not published again. The secret ANSIBLE_GALAXY_TOKEN is the
+# Galaxy API key (https://galaxy.ansible.com/ui/token/).
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  galaxy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ansible_collections/chistokhinsv/gns3v3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ansible_collections/chistokhinsv/gns3v3
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Ansible
+        run: pip install --quiet "ansible-core==2.22.*"
+
+      - name: Version matches the tag
+        id: version
+        run: |
+          WANT=${GITHUB_REF_NAME#v}
+          HAVE=$(python -c "import yaml; print(yaml.safe_load(open('galaxy.yml'))['version'])")
+          if [ "$WANT" != "$HAVE" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the collection's version $HAVE (galaxy.yml)"
+            exit 1
+          fi
+          echo "version=$HAVE" >> "$GITHUB_OUTPUT"
+
+      - name: Sanity and unit tests
+        run: |
+          ansible-test sanity --python 3.13 --requirements
+          ansible-test units --python 3.13 --requirements
+
+      - name: Build
+        run: ansible-galaxy collection build --output-path "$RUNNER_TEMP/dist"
+
+      - name: Already on Galaxy?
+        id: galaxy
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          BASE=https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/chistokhinsv/gns3v3/versions/$VERSION/")
+          echo "published=$([ "$CODE" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        if: steps.galaxy.outputs.published != 'true'
+        env:
+          ANSIBLE_GALAXY_TOKEN: ${{ secrets.ANSIBLE_GALAXY_TOKEN }}
+        run: |
+          if [ -z "$ANSIBLE_GALAXY_TOKEN" ]; then
+            echo "::error::The ANSIBLE_GALAXY_TOKEN secret is not set"
+            exit 1
+          fi
+          ansible-galaxy collection publish "$RUNNER_TEMP"/dist/*.tar.gz --api-key "$ANSIBLE_GALAXY_TOKEN"
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python - "$VERSION" > "$RUNNER_TEMP/notes.md" <<'PY'
+          import sys, yaml
+          version = sys.argv[1]
+          release = yaml.safe_load(open("changelogs/changelog.yaml"))["releases"].get(version, {})
+          changes = release.get("changes", {})
+          print(changes.get("release_summary", "").strip())
+          for section, items in changes.items():
+              if section != "release_summary" and items:
+                  print("\n### " + section.replace("_", " ").capitalize())
+                  print("\n".join("- " + item for item in items))
+          for kind, key in (("modules", "modules"), ("plugins", "plugins")):
+              entries = release.get(key)
+              if isinstance(entries, dict):
+                  entries = [e for group in entries.values() for e in group]
+              if entries:
+                  print("\n### New " + kind)
+                  print("\n".join("- chistokhinsv.gns3v3.%s - %s" % (e["name"], e["description"]) for e in entries))
+          print("\nFull changelog: CHANGELOG.rst. Install: ansible-galaxy collection install chistokhinsv.gns3v3:%s" % version)
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP"/dist/*.tar.gz --clobber
+          else
+            gh release create "$TAG" "$RUNNER_TEMP"/dist/*.tar.gz --title "chistokhinsv.gns3v3 $VERSION" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi

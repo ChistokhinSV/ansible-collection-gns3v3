@@ -1,5 +1,7 @@
 # chistokhinsv.gns3v3
 
+[![CI](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml/badge.svg)](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml) · [Ansible Galaxy](https://galaxy.ansible.com/ui/repo/published/chistokhinsv/gns3v3/)
+
 Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links, snapshots, templates, images, project and node files, drawings. Its inventory plugin turns the nodes of a lab into inventory hosts.
 
 The modules use the [gns3v3](https://pypi.org/project/gns3v3/) Python library. Each one reads the current state first and changes only what differs, so you can run a playbook again with the same result. Check mode and diff mode work wherever the module documents them.
@@ -204,6 +206,14 @@ GNS3_PASSWORD=change-me
 ```
 
 Without the dev image, copy `tests/integration/integration_config.yml.template` to `integration_config.yml` and run `ansible-test integration --allow-unsupported`.
+
+### Releases
+
+GitHub Actions runs sanity and unit tests on ansible-core 2.20, 2.21 and 2.22 for every push and pull request. To release:
+
+1. Set `version` in `galaxy.yml` and add a fragment under `changelogs/fragments/`.
+2. `just changelog release`, then commit.
+3. Push a tag `v<version>`. The Release workflow tests, builds, publishes to Ansible Galaxy (secret `ANSIBLE_GALAXY_TOKEN`) and creates the GitHub release with the tarball.
 
 ## License
 

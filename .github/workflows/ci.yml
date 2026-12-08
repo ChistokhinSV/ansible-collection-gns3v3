@@ -1,0 +1,47 @@
+# Sanity and unit tests on every push to main and every pull request, on each maintained
+# ansible-core. ansible-test needs the checkout under ansible_collections/<namespace>/<name>.
+# Integration tests need a GNS3 server and run locally only (just integration).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ansible-core ${{ matrix.ansible }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ansible: ["2.20", "2.21", "2.22"]
+    defaults:
+      run:
+        working-directory: ansible_collections/chistokhinsv/gns3v3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ansible_collections/chistokhinsv/gns3v3
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Ansible
+        run: pip install --quiet "ansible-core==${{ matrix.ansible }}.*"
+
+      - name: Sanity
+        run: ansible-test sanity --python 3.13 --requirements
+
+      - name: Unit tests
+        run: ansible-test units --python 3.13 --requirements
