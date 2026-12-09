@@ -1,5 +1,9 @@
 objects:
-  role: {}
+  role:
+    lab:
+      description: Build a GNS3 lab from one topology variable, or tear it down
+      name: lab
+      version_added: 0.4.0
 plugins:
   become: {}
   cache: {}
@@ -105,4 +109,4 @@ plugins:
   strategy: {}
   test: {}
   vars: {}
-version: 0.3.0
+version: 0.4.0

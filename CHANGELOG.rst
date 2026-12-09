@@ -4,6 +4,31 @@ chistokhinsv.gns3v3 Release Notes
 
 .. contents:: Topics
 
+v0.4.0
+======
+
+Release Summary
+---------------
+
+Role ``lab`` builds a GNS3 lab from one topology variable (project, nodes, links, snapshot, start) and tears it down. The collection now needs gns3v3 0.9.0 or later.
+
+Minor Changes
+-------------
+
+- The collection needs gns3v3 0.9.0 or later (``pip install -r requirements.txt``).
+- gns3_pool - with ``state=absent`` gns3v3 empties the pool and deletes the ACL entries on its path before it deletes the pool, which GNS3 3.1 also needs.
+
+Bugfixes
+--------
+
+- gns3_pool - adding a project whose name a stale pool record holds renews or removes that record and adds the project, instead of failing with 500.
+- gns3_project - deleting a project that is in a resource pool, or renaming it, no longer leaves a pool record on GNS3 3.0 that hides the project and stops a later project of that name from joining a pool (500).
+
+New Roles
+---------
+
+- chistokhinsv.gns3v3.lab - Build a GNS3 lab from one topology variable, or tear it down.
+
 v0.3.0
 ======
 
@@ -26,7 +51,7 @@ Breaking Changes / Porting Guide
 Known Issues
 ------------
 
-- gns3_project - deleting a project that is still in a resource pool leaves a record of it in GNS3 3.0, and a later project of the same name cannot join a pool (500). Take the project out of its pools first (``gns3_pool``). ``gns3_pool`` empties a pool before it deletes it, so that it leaves no such record.
+- gns3_project - with gns3v3 0.8.0, deleting a project that is still in a resource pool leaves a record of it in GNS3 3.0, and a later project of the same name cannot join a pool (500). Collection 0.4.0 needs gns3v3 0.9.0, which removes the record.
 - gns3_user - GNS3 never returns a password, so the module cannot compare one. With ``update_password=always`` it sends ``user_password`` and reports a change on every run; the default ``on_create`` sends it only when it creates the user.
 
 New Modules
