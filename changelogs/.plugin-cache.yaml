@@ -17,6 +17,11 @@ plugins:
       version_added: 0.1.0
   lookup: {}
   module:
+    gns3_acl:
+      description: Give a role to a GNS3 user or group on a path, or take it away
+      name: gns3_acl
+      namespace: ''
+      version_added: 0.3.0
     gns3_capture:
       description: Start and stop packet captures on GNS3 links and save them as pcap
         files
@@ -28,14 +33,19 @@ plugins:
       name: gns3_drawing
       namespace: ''
       version_added: 0.1.0
+    gns3_group:
+      description: Create and delete GNS3 user groups and set their members
+      name: gns3_group
+      namespace: ''
+      version_added: 0.3.0
     gns3_image:
       description: Upload, create and delete disk images on a GNS3 server
       name: gns3_image
       namespace: ''
       version_added: 0.1.0
     gns3_info:
-      description: Read the GNS3 server version, computes, projects, templates and
-        images, and one project's contents
+      description: Read the GNS3 server, its users and access control, and one project's
+        contents
       name: gns3_info
       namespace: ''
       version_added: 0.1.0
@@ -55,6 +65,11 @@ plugins:
       name: gns3_node_file
       namespace: ''
       version_added: 0.1.0
+    gns3_pool:
+      description: Create and delete GNS3 resource pools and set their projects
+      name: gns3_pool
+      namespace: ''
+      version_added: 0.3.0
     gns3_project:
       description: Create, delete, open, close and export GNS3 projects
       name: gns3_project
@@ -65,6 +80,11 @@ plugins:
       name: gns3_project_file
       namespace: ''
       version_added: 0.1.0
+    gns3_role:
+      description: Create, change and delete GNS3 roles and set their privileges
+      name: gns3_role
+      namespace: ''
+      version_added: 0.3.0
     gns3_snapshot:
       description: Create, delete and restore snapshots of a GNS3 project
       name: gns3_snapshot
@@ -75,9 +95,14 @@ plugins:
       name: gns3_template
       namespace: ''
       version_added: 0.1.0
+    gns3_user:
+      description: Create, change and delete GNS3 users
+      name: gns3_user
+      namespace: ''
+      version_added: 0.3.0
   netconf: {}
   shell: {}
   strategy: {}
   test: {}
   vars: {}
-version: 0.2.0
+version: 0.3.0

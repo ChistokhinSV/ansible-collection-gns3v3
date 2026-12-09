@@ -4,6 +4,40 @@ chistokhinsv.gns3v3 Release Notes
 
 .. contents:: Topics
 
+v0.3.0
+======
+
+Release Summary
+---------------
+
+Access control: new modules for users, groups, roles, ACL entries and resource pools, and ``gns3_info`` reads them. The collection now needs gns3v3 0.8.0.
+
+Minor Changes
+-------------
+
+- The modules need the gns3v3 Python library 0.8.0 or later (was 0.7.0).
+- gns3_info - new ``gather`` choices ``users``, ``groups`` (with their members), ``roles``, ``privileges``, ``acl`` and ``pools`` (with their projects).
+
+Breaking Changes / Porting Guide
+--------------------------------
+
+- The connection option ``username`` no longer has the alias ``user``: ``gns3_acl`` uses ``user`` for the user an ACL entry is for. Write ``username`` (or set ``GNS3_USER``) where a play used ``user``.
+
+Known Issues
+------------
+
+- gns3_project - deleting a project that is still in a resource pool leaves a record of it in GNS3 3.0, and a later project of the same name cannot join a pool (500). Take the project out of its pools first (``gns3_pool``). ``gns3_pool`` empties a pool before it deletes it, so that it leaves no such record.
+- gns3_user - GNS3 never returns a password, so the module cannot compare one. With ``update_password=always`` it sends ``user_password`` and reports a change on every run; the default ``on_create`` sends it only when it creates the user.
+
+New Modules
+-----------
+
+- chistokhinsv.gns3v3.gns3_acl - Give a role to a GNS3 user or group on a path, or take it away.
+- chistokhinsv.gns3v3.gns3_group - Create and delete GNS3 user groups and set their members.
+- chistokhinsv.gns3v3.gns3_pool - Create and delete GNS3 resource pools and set their projects.
+- chistokhinsv.gns3v3.gns3_role - Create, change and delete GNS3 roles and set their privileges.
+- chistokhinsv.gns3v3.gns3_user - Create, change and delete GNS3 users.
+
 v0.2.0
 ======
 
