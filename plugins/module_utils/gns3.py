@@ -17,9 +17,10 @@ from typing import Any
 from ansible.module_utils.basic import AnsibleModule, env_fallback, missing_required_lib
 from ansible.module_utils.common.text.converters import to_native
 
-# 0.8.0: link filters, suspend / resume and captures (0.6.0), Topology.links_between (0.7.0),
-# users, groups, roles, ACL entries and pools (gns3v3.access, 0.8.0)
-GNS3V3_MIN_VERSION = "0.8.0"
+# 0.9.0: link filters, suspend / resume and captures (0.6.0), Topology.links_between (0.7.0),
+# users, groups, roles, ACL entries and pools (gns3v3.access, 0.8.0), pool deletes and
+# project deletes and renames that leave no pool records on GNS3 3.0 (0.9.0)
+GNS3V3_MIN_VERSION = "0.9.0"
 
 # Names the modules import from here (some come from gns3v3 unchanged)
 __all__ = [

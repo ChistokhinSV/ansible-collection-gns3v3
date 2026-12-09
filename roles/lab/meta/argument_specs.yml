@@ -1,0 +1,143 @@
+---
+argument_specs:
+  main:
+    short_description: Build a GNS3 lab from one topology variable, or tear it down
+    version_added: 0.4.0
+    description:
+      - With O(lab_state=present) the role creates and opens the project, creates the nodes,
+        connects the links, takes the snapshot and then starts the nodes. Every step is
+        idempotent, so a second run changes nothing.
+      - With O(lab_state=absent) it closes the project, which stops its nodes, exports it to
+        O(lab_backup_dest) when that is set, and deletes the project and its files.
+      - The modules connect to GNS3 with their own options; set them once with
+        C(module_defaults) for C(group/chistokhinsv.gns3v3.gns3), or with the C(GNS3_*)
+        environment variables.
+      - Before it changes anything the role checks that node names are unique and that
+        every link names two listed nodes.
+      - Check mode previews nodes and links only in a project that is already opened. For a
+        project it would create or open, it reports that and stops there.
+    author:
+      - Sergei Chistokhin (@ChistokhinSV)
+    options:
+      lab_state:
+        description:
+          - V(present) builds the lab, V(absent) tears it down.
+        type: str
+        choices: [present, absent]
+        default: present
+      lab_topology:
+        description:
+          - The lab. Keep it in one YAML file per lab and load it with
+            M(ansible.builtin.include_vars).
+        type: dict
+        required: true
+        options:
+          project:
+            description:
+              - Name of the GNS3 project. GNS3 project names are unique.
+            type: str
+            required: true
+          nodes:
+            description:
+              - The nodes, created with M(chistokhinsv.gns3v3.gns3_node) in this order.
+            type: list
+            elements: dict
+            default: []
+            options:
+              name:
+                description:
+                  - Node name, unique in the project.
+                type: str
+                required: true
+              template:
+                description:
+                  - Template name or id. Needed to create the node.
+                type: str
+              compute_id:
+                description:
+                  - Compute to create the node on. Default C(local).
+                type: str
+              x:
+                description:
+                  - Position on the canvas.
+                type: int
+              y:
+                description:
+                  - Position on the canvas.
+                type: int
+              z:
+                description:
+                  - Stacking order on the canvas.
+                type: int
+              properties:
+                description:
+                  - Node properties, as O(chistokhinsv.gns3v3.gns3_node#module:properties).
+                type: dict
+              start:
+                description:
+                  - Start this node after the build. Overrides O(lab_topology.start). V(false)
+                    leaves the node as it is; it does not stop a running node.
+                type: bool
+          links:
+            description:
+              - The links, connected with M(chistokhinsv.gns3v3.gns3_link).
+            type: list
+            elements: dict
+            default: []
+            options:
+              endpoints:
+                description:
+                  - The two ends, as O(chistokhinsv.gns3v3.gns3_link#module:endpoints). Each
+                    names a listed node and its port, or its adapter and port number.
+                type: list
+                elements: dict
+                required: true
+                options:
+                  node:
+                    description:
+                      - Node name.
+                    type: str
+                    required: true
+                  port:
+                    description:
+                      - Port name as GNS3 shows it.
+                    type: str
+                  adapter:
+                    description:
+                      - Adapter number.
+                    type: int
+                  port_number:
+                    description:
+                      - Port number on the adapter.
+                    type: int
+              filters:
+                description:
+                  - Link filters, as O(chistokhinsv.gns3v3.gns3_link#module:filters).
+                type: dict
+              suspend:
+                description:
+                  - Suspend (V(true)) or resume (V(false)) the link.
+                type: bool
+          snapshot:
+            description:
+              - Name of a snapshot to take after the links and before the nodes start. It is
+                taken once; an existing snapshot of that name is kept.
+            type: str
+          start:
+            description:
+              - Start the nodes after the build. A node's own O(lab_topology.nodes[].start)
+                wins.
+            type: bool
+            default: true
+      lab_prune:
+        description:
+          - With O(lab_state=present), delete the nodes and links in the project that
+            O(lab_topology) does not list. Run with C(--check) first to see what goes.
+        type: bool
+        default: false
+      lab_backup_dest:
+        description:
+          - With O(lab_state=absent), export the project to this file (C(.gns3project),
+            without images) before it is deleted. An existing file is overwritten.
+          - Not set, the project is deleted without a backup.
+        type: path

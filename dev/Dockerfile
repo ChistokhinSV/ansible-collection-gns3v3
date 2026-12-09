@@ -9,7 +9,7 @@ RUN apt-get update \
 ARG ANSIBLE_CORE_VERSION=2.22.1
 RUN pip install --no-cache-dir \
         "ansible-core==${ANSIBLE_CORE_VERSION}" \
-        "gns3v3>=0.8.0" \
+        "gns3v3>=0.9.0" \
         "antsibull-changelog==0.38.0"
 
 COPY gns3_env.py /usr/local/lib/gns3_env.py

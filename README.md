@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml/badge.svg)](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml) · [Ansible Galaxy](https://galaxy.ansible.com/ui/repo/published/chistokhinsv/gns3v3/)
 
-Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links (with filters, suspension and packet captures), snapshots, templates, images, project and node files, drawings, and who may use them: users, groups, roles, ACL entries and resource pools. Its inventory plugin turns the nodes of a lab into inventory hosts.
+Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links (with filters, suspension and packet captures), snapshots, templates, images, project and node files, drawings, and who may use them: users, groups, roles, ACL entries and resource pools. Its role `lab` builds a whole lab from one topology variable and tears it down. Its inventory plugin turns the nodes of a lab into inventory hosts.
 
 The modules use the [gns3v3](https://pypi.org/project/gns3v3/) Python library. Each one reads the current state first and changes only what differs, so you can run a playbook again with the same result. Check mode and diff mode work wherever the module documents them.
 
@@ -28,21 +28,22 @@ Not affiliated with the GNS3 project.
 | `gns3_acl` | module | Give a role to a user or group on a path, project or pool (ACL entries) |
 | `gns3_pool` | module | Create and delete resource pools; set their projects |
 | `gns3_info` | module | Server version, computes, projects, templates, images, users, groups, roles, privileges, ACL and pools; one project's nodes, links, drawings and snapshots |
+| `lab` | role | Build a lab from one topology variable (project, nodes, links, snapshot, start) and tear it down |
 | `gns3` | inventory | One host per node, with `gns3_*` variables and groups per project and node type |
 
-Every module has its documentation: `ansible-doc chistokhinsv.gns3v3.gns3_node`.
+Every module has its documentation: `ansible-doc chistokhinsv.gns3v3.gns3_node`. The role's: `ansible-doc -t role chistokhinsv.gns3v3.lab`.
 
 ## Requirements
 
 - ansible-core 2.20 or later
-- `gns3v3` 0.8.0 or later on the host that runs the modules, usually the controller (`hosts: localhost`): `pip install -r requirements.txt` from this collection, or `pip install gns3v3`
+- `gns3v3` 0.9.0 or later on the host that runs the modules, usually the controller (`hosts: localhost`): `pip install -r requirements.txt` from this collection, or `pip install gns3v3`
 - A GNS3 server 3.0 or later
 
 ## Installation
 
 ```bash
 ansible-galaxy collection install chistokhinsv.gns3v3
-pip install "gns3v3>=0.8.0"
+pip install "gns3v3>=0.9.0"
 ```
 
 From a checkout of this repository:
@@ -139,6 +140,52 @@ The modules form the action group `chistokhinsv.gns3v3.gns3`, so you can set the
         project: "{{ lab }}"
         name: baseline
 ```
+
+## Example: a lab from one variable (role `lab`)
+
+Describe the lab in a file, `labs/ospf.yml`:
+
+```yaml
+lab_topology:
+  project: ospf-lab
+  nodes:
+    - {name: R1, template: Cisco IOSv, x: -150, y: 0}
+    - {name: R2, template: Cisco IOSv, x: 150, y: 0}
+    - {name: PC1, template: VPCS, x: -150, y: 150, start: false}
+  links:
+    - endpoints:
+        - {node: R1, port: Gi0/0}
+        - {node: R2, port: Gi0/0}
+      filters:
+        delay: [50, 5]          # as gns3_link
+    - endpoints:
+        - {node: PC1, port: Ethernet0}
+        - {node: R1, port: Gi0/1}
+  snapshot: baseline            # taken once, before the nodes start
+  start: true                   # a node's own start wins
+```
+
+Build it, and tear it down with `-e lab_state=absent`:
+
+```yaml
+- name: OSPF lab
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: gns3.lab.example
+      password: "{{ vault_gns3_password }}"
+  vars_files:
+    - labs/ospf.yml
+  roles:
+    - chistokhinsv.gns3v3.lab
+```
+
+- `lab_state: present` (default) creates and opens the project, creates the nodes, connects the links, takes the snapshot and starts the nodes. A second run changes nothing. A node with `start: false` is not started, but a running one is not stopped either.
+- `lab_state: absent` closes the project, which stops its nodes, exports it to `lab_backup_dest` when that is set (no images; an existing file is overwritten), then deletes it. A missing project is no change.
+- Nodes and links in the project that the topology does not list stay, unless `lab_prune: true`; then they are deleted. Preview that with `--check`.
+- Before any change the role checks that node names are unique and that each link has two ends on listed nodes. Unknown keys fail the run.
+- Check mode previews nodes and links in a project that is already opened. For a project it would create or open, it reports that and stops.
 
 ## Example: a bad WAN link and a capture
 
@@ -256,7 +303,7 @@ Host variables: `gns3_node_id`, `gns3_node_name`, `gns3_node_type`, `gns3_status
 - An ACL entry is known by its user or group, role and path. GNS3 3.0 can store the same entry twice; `gns3_acl` keeps one and deletes the copies. Deleting a user, group, role or pool also deletes the ACL entries on its path, which GNS3 3.0 leaves behind.
 - The built-in groups and roles cannot be renamed or deleted, but their members and privileges can change. Changing the privileges of a built-in role changes what every entry with that role allows.
 - Taking a project out of one pool takes it out of every pool on GNS3 3.0; `gns3_pool` puts it back into the others.
-- A project in a pool is hidden from users whose rights come from an entry on `/projects`: give them an entry on the pool. GNS3 3.0 keeps a record of each project that was in a pool when the pool or the project was deleted; the project stays hidden, and a later project of the same name cannot join any pool (500). `gns3_pool` with `state: absent` empties the pool first. Take a project out of its pools before you delete it.
+- A project in a pool is hidden from users whose rights come from an entry on `/projects`: give them an entry on the pool. GNS3 3.0 keeps a record of a project after its pool or the project is deleted, and its old name after a rename: the project stays hidden, and a later project of that name cannot join any pool (500). gns3v3 0.9.0 removes or renews these records whenever this collection deletes a pool or a project or renames a project. Remove a record left by other tools with gns3v3's `remove_pool_record()`.
 - A capture needs a running node on the link; it ends when a node of the link stops. GNS3 streams a capture only while it runs, so `gns3_capture` saves it (`dest`) before it stops it.
 
 ## Development

@@ -1,0 +1,15 @@
+---
+- name: Run the lab role (lab_state, lab_prune and lab_backup_dest come from -e)
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars_files:
+    - topology.yml
+  roles:
+    - chistokhinsv.gns3v3.lab

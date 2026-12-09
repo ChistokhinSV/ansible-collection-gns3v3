@@ -1,0 +1,37 @@
+---
+- name: Check the topology before any change
+  when: lab_state == 'present'
+  vars:
+    _lab_names: "{{ lab_topology.nodes | default([]) | map(attribute='name') | list }}"
+    _lab_unlisted: >-
+      {{ lab_topology.links | default([]) | map(attribute='endpoints') | flatten
+         | map(attribute='node') | unique | difference(_lab_names) }}
+    _lab_bad_links: >-
+      {{ lab_topology.links | default([]) | map(attribute='endpoints') | map('length')
+         | reject('equalto', 2) | list | length }}
+  block:
+    - name: Node names are unique
+      ansible.builtin.assert:
+        that: _lab_names | length == _lab_names | unique | length
+        fail_msg: "lab_topology.nodes of {{ lab_topology.project }} names a node twice: {{ _lab_names | join(', ') }}"
+        quiet: true
+
+    - name: Every link has two ends
+      ansible.builtin.assert:
+        that: _lab_bad_links | int == 0
+        fail_msg: "{{ _lab_bad_links }} links of {{ lab_topology.project }} do not have exactly two endpoints"
+        quiet: true
+
+    - name: Links name listed nodes only
+      ansible.builtin.assert:
+        that: _lab_unlisted | length == 0
+        fail_msg: "links of {{ lab_topology.project }} name nodes that lab_topology.nodes does not list: {{ _lab_unlisted | join(', ') }}"
+        quiet: true
+
+- name: Build the lab
+  ansible.builtin.include_tasks: present.yml
+  when: lab_state == 'present'
+
+- name: Tear the lab down
+  ansible.builtin.include_tasks: absent.yml
+  when: lab_state == 'absent'

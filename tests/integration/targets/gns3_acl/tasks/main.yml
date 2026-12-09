@@ -296,3 +296,14 @@
         name: "{{ project }}"
         state: absent
       ignore_errors: true
+
+    - name: Pools after the clean-up
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [pools]
+      register: left
+
+    - name: No pool lists a test project (gns3v3 0.9.0 leaves no pool records)
+      ansible.builtin.assert:
+        that: >-
+          left.pools | map(attribute='projects') | flatten | map(attribute='name')
+          | select('match', 'ansible-it-') | list == []

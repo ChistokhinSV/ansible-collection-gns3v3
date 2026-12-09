@@ -48,6 +48,7 @@ class FakeGNS3:
         self.acl = {}
         self.pools = {}
         self.project_pools = {}  # project id -> pool ids (GNS3 keeps one record per project)
+        self.version = "3.0.6"
         self.projects = {
             "proj-1": {"project_id": "proj-1", "name": "lab-one", "status": "closed"},
             "proj-2": {"project_id": "proj-2", "name": "lab-two", "status": "opened"},
@@ -156,6 +157,7 @@ class FakeGNS3:
 
     def routes(self):
         return [
+            (r"GET /v3/version", lambda b: {"version": self.version, "local": True}),
             (r"GET /v3/projects", lambda b: list(self.projects.values())),
             (r"GET /v3/access/users", lambda b: list(self.users.values())),
             (r"POST /v3/access/users", self.create_user),
@@ -610,10 +612,24 @@ def test_pool_check_mode_and_absent(gns3):
     gns3.changes.clear()
     result = run(gns3_pool, gns3, POOL, name="course", state="absent")
     assert result["changed"] and gns3.pools == {} and "proj-1" in gns3.projects
-    # Emptied before it is deleted, so GNS3 3.0 keeps no record of the project
+    # gns3v3 empties it before it deletes it, so GNS3 3.0 keeps no record of the project
     pool_id = created["pool"]["resource_pool_id"]
     assert gns3.changes == [("DELETE", "/v3/pools/%s/resources/proj-1" % pool_id),
                             ("DELETE", "/v3/pools/%s" % pool_id)]
+    assert not run(gns3_pool, gns3, POOL, name="course", state="absent")["changed"]
+
+
+def test_pool_absent_keeps_other_pools_and_drops_aces(gns3, subjects):
+    user, group, role = subjects
+    keep = gns3.add_pool("keep")
+    gone = run(gns3_pool, gns3, POOL, name="course", projects=["lab-one", "lab-two"])["pool"]
+    run(gns3_pool, gns3, POOL, name="keep", projects=["lab-one"], append=True)
+    ace = gns3.add_ace(ace_type="group", group_id=group["user_group_id"], role_id=role["role_id"],
+                       path="/pools/%s" % gone["resource_pool_id"])
+    result = run(gns3_pool, gns3, POOL, name="course", state="absent")
+    assert result["changed"] and list(gns3.pools) == [keep["resource_pool_id"]]
+    assert gns3.project_pools["proj-1"] == {keep["resource_pool_id"]}
+    assert not gns3.project_pools["proj-2"] and ace["ace_id"] not in gns3.acl
 
 
 def test_pool_unknown_project_fails(gns3):

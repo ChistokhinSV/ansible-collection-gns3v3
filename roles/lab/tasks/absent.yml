@@ -1,0 +1,26 @@
+---
+- name: Find the project
+  chistokhinsv.gns3v3.gns3_info:
+    gather: [projects]
+  register: _lab_info
+
+- name: Stop, back up and delete the project
+  when: lab_topology.project in (_lab_info.projects | map(attribute='name') | list)
+  block:
+    - name: Close the project, which stops its nodes
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ lab_topology.project }}"
+        state: closed
+
+    - name: Export the project
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ lab_topology.project }}"
+        state: exported
+        dest: "{{ lab_backup_dest }}"
+        force: true
+      when: lab_backup_dest | default('', true) | length > 0
+
+    - name: Delete the project and its files
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ lab_topology.project }}"
+        state: absent

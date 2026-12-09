@@ -82,10 +82,10 @@ releases:
         uses ``user`` for the user an ACL entry is for. Write ``username`` (or set
         ``GNS3_USER``) where a play used ``user``.'
       known_issues:
-      - gns3_project - deleting a project that is still in a resource pool leaves
-        a record of it in GNS3 3.0, and a later project of the same name cannot join
-        a pool (500). Take the project out of its pools first (``gns3_pool``). ``gns3_pool``
-        empties a pool before it deletes it, so that it leaves no such record.
+      - gns3_project - with gns3v3 0.8.0, deleting a project that is still in a resource
+        pool leaves a record of it in GNS3 3.0, and a later project of the same name
+        cannot join a pool (500). Collection 0.4.0 needs gns3v3 0.9.0, which removes the
+        record.
       - gns3_user - GNS3 never returns a password, so the module cannot compare one.
         With ``update_password=always`` it sends ``user_password`` and reports a change
         on every run; the default ``on_create`` sends it only when it creates the

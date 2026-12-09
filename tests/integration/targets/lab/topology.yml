@@ -1,0 +1,19 @@
+---
+lab_topology:
+  project: ansible-it-lab
+  nodes:
+    - {name: pc1, template: VPCS, x: -200, y: -100}
+    - {name: pc2, template: VPCS, x: -200, y: 100, start: false}
+    - {name: pc3, template: VPCS, x: 200, y: 100}
+    - {name: sw1, template: Ethernet switch, x: 0, y: 0}
+  links:
+    - endpoints:
+        - {node: pc1, port: Ethernet0}
+        - {node: sw1, port: Ethernet0}
+      filters:
+        delay: [20, 0]
+    - endpoints:
+        - {node: pc2, adapter: 0, port_number: 0}
+        - {node: sw1, adapter: 0, port_number: 1}
+  snapshot: baseline
+  start: true

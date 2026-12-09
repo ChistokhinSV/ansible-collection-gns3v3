@@ -1,0 +1,135 @@
+---
+- name: Check the lab (step comes from -e)
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars_files:
+    - topology.yml
+  vars:
+    project: "{{ lab_topology.project }}"
+  tasks:
+    - name: Read the projects
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [projects]
+      register: info
+
+    - name: Missing project
+      when: step == 'missing'
+      block:
+        - name: The project is gone
+          ansible.builtin.assert:
+            that: project not in (info.projects | map(attribute='name') | list)
+
+        - name: Read the backup
+          ansible.builtin.stat:
+            path: "{{ backup }}"
+          register: archive
+          when: backup is defined
+
+        - name: The backup was written
+          ansible.builtin.assert:
+            that:
+              - archive.stat.exists
+              - archive.stat.size > 0
+          when: backup is defined
+
+    - name: Read the lab
+      chistokhinsv.gns3v3.gns3_info:
+        gather: []
+        project: "{{ project }}"
+      register: lab
+      when: step in ['built', 'drifted']
+
+    - name: Built as the topology says
+      when: step == 'built'
+      vars:
+        status: "{{ lab.nodes | items2dict(key_name='name', value_name='status') }}"
+        delayed: "{{ lab.links | selectattr('filters.delay', 'defined') | list }}"
+      ansible.builtin.assert:
+        that:
+          - lab.project.status == 'opened'
+          - lab.nodes | map(attribute='name') | sort == ['pc1', 'pc2', 'pc3', 'sw1']
+          - lab.links | length == 2
+          - delayed | length == 1
+          - delayed[0].filters.delay | map('int') | list == [20, 0]
+          - status.pc1 == 'started' and status.pc3 == 'started'
+          - status.pc2 == 'stopped'
+          - lab.snapshots | map(attribute='name') | list == ['baseline']
+
+    - name: Drifted, with what the topology does not list
+      ansible.builtin.assert:
+        that:
+          - lab.nodes | map(attribute='name') | sort == ['extra', 'pc1', 'pc2', 'pc3', 'sw1']
+          - lab.links | length == 4
+      when: step == 'drifted'
+
+    - name: Add a node and two links the topology does not list
+      when: step == 'drift'
+      block:
+        - name: Add node extra
+          chistokhinsv.gns3v3.gns3_node:
+            project: "{{ project }}"
+            name: extra
+            template: VPCS
+
+        - name: Link extra and pc3 to the switch
+          chistokhinsv.gns3v3.gns3_link:
+            project: "{{ project }}"
+            endpoints: "{{ item }}"
+          loop:
+            - [{node: extra, port: Ethernet0}, {node: sw1, port: Ethernet2}]
+            - [{node: pc3, port: Ethernet0}, {node: sw1, port: Ethernet3}]
+
+    - name: Refuse bad topologies before any change
+      when: step == 'invalid'
+      block:
+        - name: A link to a node the topology does not list
+          block:
+            - name: Run the role
+              ansible.builtin.include_role:
+                name: chistokhinsv.gns3v3.lab
+              vars:
+                lab_topology:
+                  project: ansible-it-lab-invalid
+                  nodes: [{name: pc1, template: VPCS}]
+                  links:
+                    - endpoints: [{node: pc1, port: Ethernet0}, {node: ghost, port: Ethernet0}]
+            - name: Not reached
+              ansible.builtin.fail:
+                msg: the role took a link to an unlisted node
+          rescue:
+            - name: Refused, naming the node
+              ansible.builtin.assert:
+                that: "'ghost' in ansible_failed_result.msg"
+
+        - name: An unknown node key
+          block:
+            - name: Run the role
+              ansible.builtin.include_role:
+                name: chistokhinsv.gns3v3.lab
+              vars:
+                lab_topology:
+                  project: ansible-it-lab-invalid
+                  nodes: [{name: pc1, tempalte: VPCS}]
+            - name: Not reached
+              ansible.builtin.fail:
+                msg: the role took an unknown key
+          rescue:
+            - name: Refused by the argument spec
+              ansible.builtin.assert:
+                that: "'tempalte' in ansible_failed_result.msg"
+
+        - name: Read the projects again
+          chistokhinsv.gns3v3.gns3_info:
+            gather: [projects]
+          register: after
+
+        - name: No project was created
+          ansible.builtin.assert:
+            that: "'ansible-it-lab-invalid' not in (after.projects | map(attribute='name') | list)"

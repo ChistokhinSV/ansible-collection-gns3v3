@@ -17,12 +17,14 @@ description:
     (GNS3 3.0 takes it out of every pool; the module puts it back).
   - A project in a pool is hidden from users whose rights come from an entry on
     C(/projects); give them an entry on the pool instead.
-  - Deleting a pool keeps its projects. The module takes them out of the pool first, and
-    they stay in their other pools. Otherwise GNS3 3.0 would keep a record of each one,
-    which hides it from those users and stops a later project of the same name from
-    joining any pool (500). It also deletes the ACL entries on the pool's path, which
-    GNS3 3.0 leaves behind.
-  - Delete a project only after taking it out of its pools, for the same reason.
+  - Deleting a pool keeps its projects, and they stay in their other pools. It also
+    deletes the ACL entries on the pool's path, which GNS3 3.0 leaves behind and GNS3 3.1
+    needs gone before the pool.
+  - GNS3 3.0 keeps a record of a project after its pool or the project is deleted, which
+    hides the project and stops a later project of the same name from joining any pool
+    (500). gns3v3 0.9.0 removes these records when this collection deletes a pool or a
+    project, and renews them when it renames a project. A record left by other tools can
+    be removed with the gns3v3 C(remove_pool_record) method.
 author:
   - Sergei Chistokhin (@ChistokhinSV)
 extends_documentation_fragment:
@@ -127,8 +129,6 @@ def run(module):
                 resources = client.get_pool_resources(pool["resource_pool_id"])
                 result["diff"] = {"before": {"projects": names_of(resources)}, "after": {}}
             if not module.check_mode:
-                # Emptied first: GNS3 3.0 keeps the project records of a deleted pool
-                client.set_pool_resources(pool["resource_pool_id"], [])
                 client.delete_pool(pool["resource_pool_id"])
         return result
 

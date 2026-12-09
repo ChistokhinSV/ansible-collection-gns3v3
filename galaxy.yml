@@ -1,6 +1,6 @@
 namespace: chistokhinsv
 name: gns3v3
-version: 0.3.0
+version: 0.4.0
 readme: README.md
 authors:
   - Sergei Chistokhin

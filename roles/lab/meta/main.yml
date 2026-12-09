@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Sergei Chistokhin
+  description: Build a GNS3 lab from one topology variable, or tear it down
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.20"
+  galaxy_tags:
+    - gns3
+    - lab
+dependencies: []

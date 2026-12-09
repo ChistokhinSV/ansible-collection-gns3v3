@@ -28,6 +28,8 @@ copy_collection() {
     # Files from a Windows bind mount all look executable; ansible-test refuses that.
     find "$dest" -path "$dest/.git" -prune -o -type f -exec chmod 0644 {} +
     find "$dest" -path "$dest/.git" -prune -o -type d -exec chmod 0755 {} +
+    # ...except the scripts of script targets, which ansible-test runs
+    find "$dest/tests/integration/targets" -name runme.sh -exec chmod 0755 {} +
     git config --global --add safe.directory "$dest"
     if [ -d "$dest/.git" ]; then
         git -C "$dest" config core.fileMode false

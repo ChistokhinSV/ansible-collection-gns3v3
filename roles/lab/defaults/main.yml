@@ -1,0 +1,5 @@
+---
+# lab_topology has no default: the role needs it (see meta/argument_specs.yml)
+lab_state: present
+lab_prune: false
+lab_backup_dest:

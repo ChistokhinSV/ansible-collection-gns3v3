@@ -1,0 +1,110 @@
+---
+- name: Create and open the project
+  chistokhinsv.gns3v3.gns3_project:
+    name: "{{ lab_topology.project }}"
+    state: opened
+  register: _lab_project
+
+- name: Say what check mode does not preview
+  ansible.builtin.debug:
+    msg: >-
+      Check mode: project {{ lab_topology.project }} would be created or opened, so its
+      nodes, links, snapshot and node states are not previewed.
+  when: ansible_check_mode and _lab_project is changed
+
+- name: Build nodes, links and snapshot, then start the nodes
+  # Nodes and links need the project opened, which check mode does not do
+  when: not (ansible_check_mode and _lab_project is changed)
+  vars:
+    _lab_project_name: "{{ lab_topology.project }}"
+    _lab_names: "{{ lab_topology.nodes | default([]) | map(attribute='name') | list }}"
+  block:
+    - name: Create the nodes
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ _lab_project_name }}"
+        name: "{{ item.name }}"
+        template: "{{ item.template | default(omit) }}"
+        compute_id: "{{ item.compute_id | default(omit, true) }}"
+        x: "{{ item.x | default(omit) }}"
+        y: "{{ item.y | default(omit) }}"
+        z: "{{ item.z | default(omit) }}"
+        properties: "{{ item.properties | default(omit) }}"
+        state: present
+      loop: "{{ lab_topology.nodes | default([]) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _lab_nodes
+
+    - name: Connect the links
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ _lab_project_name }}"
+        endpoints: "{{ item.endpoints }}"
+        filters: "{{ item.filters | default(omit) }}"
+        suspend: "{{ item.suspend | default(omit) }}"
+        state: present
+      loop: "{{ lab_topology.links | default([]) }}"
+      loop_control:
+        label: "{{ item.endpoints | map(attribute='node') | join(' - ') }}"
+      # In check mode a node that would be created does not exist yet: its links wait
+      when: item.endpoints | map(attribute='node') | intersect(_lab_new_nodes) | length == 0
+      vars:
+        _lab_new_nodes: >-
+          {{ _lab_nodes.results | rejectattr('node.node_id', 'defined')
+             | map(attribute='item.name') | list }}
+      register: _lab_links
+
+    - name: Delete what the topology does not list
+      when: lab_prune | bool
+      block:
+        - name: Read the project's nodes and links
+          chistokhinsv.gns3v3.gns3_info:
+            gather: []
+            project: "{{ _lab_project_name }}"
+          register: _lab_current
+
+        - name: Delete the links the topology does not list
+          chistokhinsv.gns3v3.gns3_link:
+            project: "{{ _lab_project_name }}"
+            endpoints:
+              - node: "{{ _lab_node_names[item.nodes[0].node_id] }}"
+                adapter: "{{ item.nodes[0].adapter_number }}"
+                port_number: "{{ item.nodes[0].port_number }}"
+              - node: "{{ _lab_node_names[item.nodes[1].node_id] }}"
+                adapter: "{{ item.nodes[1].adapter_number }}"
+                port_number: "{{ item.nodes[1].port_number }}"
+            state: absent
+          loop: "{{ _lab_current.links | rejectattr('link_id', 'in', _lab_keep) | list }}"
+          loop_control:
+            label: "{{ item.nodes | map(attribute='node_id') | map('extract', _lab_node_names) | join(' - ') }}"
+          vars:
+            _lab_node_names: "{{ _lab_current.nodes | items2dict(key_name='node_id', value_name='name') }}"
+            _lab_keep: >-
+              {{ _lab_links.results | selectattr('link', 'defined') | map(attribute='link')
+                 | selectattr('link_id', 'defined') | map(attribute='link_id') | list }}
+
+        - name: Delete the nodes the topology does not list
+          chistokhinsv.gns3v3.gns3_node:
+            project: "{{ _lab_project_name }}"
+            name: "{{ item }}"
+            state: absent
+          loop: "{{ _lab_current.nodes | map(attribute='name') | difference(_lab_names) }}"
+
+    - name: Take the snapshot
+      chistokhinsv.gns3v3.gns3_snapshot:
+        project: "{{ _lab_project_name }}"
+        name: "{{ lab_topology.snapshot }}"
+        state: present
+      when: lab_topology.snapshot | default('', true) | length > 0
+
+    - name: Start the nodes
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ _lab_project_name }}"
+        name: "{{ item.name }}"
+        # Only for check mode, where a node that would be created is still missing
+        template: "{{ item.template | default(omit) }}"
+        compute_id: "{{ item.compute_id | default(omit, true) }}"
+        state: started
+      loop: "{{ lab_topology.nodes | default([]) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.start | default(lab_topology.start | default(true)) | bool
