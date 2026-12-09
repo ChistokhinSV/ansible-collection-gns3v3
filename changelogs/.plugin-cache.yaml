@@ -17,6 +17,12 @@ plugins:
       version_added: 0.1.0
   lookup: {}
   module:
+    gns3_capture:
+      description: Start and stop packet captures on GNS3 links and save them as pcap
+        files
+      name: gns3_capture
+      namespace: ''
+      version_added: 0.2.0
     gns3_drawing:
       description: Add, change and remove shapes and text on a GNS3 project canvas
       name: gns3_drawing
@@ -34,7 +40,8 @@ plugins:
       namespace: ''
       version_added: 0.1.0
     gns3_link:
-      description: Connect and disconnect ports of GNS3 nodes
+      description: Connect and disconnect ports of GNS3 nodes, set link filters, suspend
+        links
       name: gns3_link
       namespace: ''
       version_added: 0.1.0
@@ -73,4 +80,4 @@ plugins:
   strategy: {}
   test: {}
   vars: {}
-version: 0.1.0
+version: 0.2.0

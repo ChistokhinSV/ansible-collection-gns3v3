@@ -45,3 +45,33 @@ releases:
         name: gns3
         namespace: null
     release_date: '2026-12-08'
+  0.2.0:
+    changes:
+      known_issues:
+      - gns3_link - on GNS3 3.0, removing every filter of a link or resuming a link
+        without filters gives the link a new ``link_id`` and ends a capture on it.
+        GNS3 3.0 has no way to do either in place (fixed in GNS3 3.1).
+      minor_changes:
+      - The modules need the gns3v3 Python library 0.7.0 or later (was 0.4.0).
+      - gns3_link - an existing link can be given by its two node names alone (an
+        end without ``port`` or ``adapter``); the module fails when more than one
+        link fits.
+      - gns3_link - new option ``filters`` states the whole set of filters of a link
+        (delay, packet loss, corruption, frequency drop, BPF); ``{}`` removes them
+        all. The set is checked against the filters the link offers before anything
+        changes.
+      - gns3_link - new option ``suspend`` suspends and resumes a link.
+      - gns3_link - returns ``recreated`` and ``previous_link_id`` when GNS3 3.0 needed
+        the link deleted and created again (removing the last filter, or resuming
+        a link without filters); the link then has a new ``link_id``.
+      - gns3_link - supports diff mode (state, filters and suspension).
+      release_summary: Link filters and suspension in ``gns3_link``, and the new ``gns3_capture``
+        module for packet captures. The collection now needs gns3v3 0.7.0.
+    fragments:
+    - 0.2.0.yml
+    modules:
+    - description: Start and stop packet captures on GNS3 links and save them as pcap
+        files.
+      name: gns3_capture
+      namespace: ''
+    release_date: '2026-12-09'
