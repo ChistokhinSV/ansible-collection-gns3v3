@@ -1,0 +1,178 @@
+---
+- name: Test gns3_pool
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    pool: ansible-it-pool-a
+    other_pool: ansible-it-pool-b
+    p1: ansible-it-pool-p1
+    p2: ansible-it-pool-p2
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ pool }}", "{{ other_pool }}"]
+
+    - name: Test projects
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ item }}"
+        state: closed
+      loop: ["{{ p1 }}", "{{ p2 }}"]
+      register: projects
+
+    - name: Create with two projects (check mode)
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: ["{{ p1 }}", "{{ p2 }}"]
+      check_mode: true
+      register: r
+
+    - name: Pools after check mode
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [pools]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.pool == {}
+          - r.projects | map(attribute='name') | sort == [p1, p2]
+          - pool not in (info.pools | map(attribute='name'))
+
+    - name: Create with two projects, one by id
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: ["{{ p1 }}", "{{ projects.results[1].project.project_id }}"]
+      diff: true
+      register: r
+
+    - name: Create again, other order
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: ["{{ p2 }}", "{{ p1 }}"]
+      register: r2
+
+    - name: The other pool holds the first project too
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ other_pool }}"
+        projects: ["{{ p1 }}"]
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.pool.name == pool
+          - r.projects | map(attribute='name') | sort == [p1, p2]
+          - r.projects | map(attribute='resource_type') | unique == ['project']
+          - r.diff.after.projects == [p1, p2]
+          - r2 is not changed
+          - r3 is changed
+
+    - name: Exactly the second project
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: ["{{ p2 }}"]
+      diff: true
+      register: r
+
+    - name: Pools after taking the first project out of one
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [pools]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.before.projects == [p1, p2]
+          - r.diff.after.projects == [p2]
+          - r.projects | map(attribute='name') | list == [p2]
+          - (info.pools | selectattr('name', 'equalto', other_pool) | first).projects | map(attribute='name') | list == [p1]
+
+    - name: Add the first project back, keep the second
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: ["{{ p1 }}"]
+        append: true
+      register: r
+
+    - name: An unknown project fails
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: [ansible-it-never]
+      register: r2
+      ignore_errors: true
+
+    - name: Empty the pool
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: []
+      register: r3
+
+    - name: Pools after emptying one
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [pools]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.projects | map(attribute='name') | sort == [p1, p2]
+          - r2 is failed
+          - "'ansible-it-never' in r2.msg"
+          - r3 is changed
+          - r3.projects == []
+          - (info.pools | selectattr('name', 'equalto', other_pool) | first).projects | map(attribute='name') | list == [p1]
+
+    - name: Delete (check mode)
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ other_pool }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ other_pool }}"
+        state: absent
+      diff: true
+      register: r2
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ other_pool }}"
+        state: absent
+      register: r3
+
+    - name: Projects after deleting the pool
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [projects]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r2.diff.before.projects == [p1]
+          - r3 is not changed
+          - p1 in (info.projects | map(attribute='name'))
+
+  always:
+    - name: Remove the test pools
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ pool }}", "{{ other_pool }}"]
+      ignore_errors: true
+
+    - name: Remove the test projects
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ p1 }}", "{{ p2 }}"]
+      ignore_errors: true

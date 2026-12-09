@@ -1,13 +1,14 @@
 namespace: chistokhinsv
 name: gns3v3
-version: 0.2.0
+version: 0.3.0
 readme: README.md
 authors:
   - Sergei Chistokhin
 description: >-
   Manage GNS3 v3 network labs through the GNS3 v3 API: projects, nodes, links
   (filters, suspension, packet captures), snapshots, templates, images, project
-  and node files, drawings, and a dynamic inventory of lab nodes.
+  and node files, drawings, users, groups, roles, ACL entries, resource pools,
+  and a dynamic inventory of lab nodes.
 license:
   - GPL-3.0-or-later
 tags:

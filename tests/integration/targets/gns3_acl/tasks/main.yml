@@ -1,0 +1,298 @@
+---
+- name: Test gns3_acl
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    user: ansible-it-acl-user
+    group: ansible-it-acl-group
+    role: ansible-it-acl-role
+    pool: ansible-it-acl-pool
+    project: ansible-it-acl
+  block:
+    - name: Start clean (deleting them deletes their ACL entries)
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        state: absent
+
+    - name: Test user
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        user_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_letters', 'digits']) }}"
+      no_log: true
+      register: test_user
+
+    - name: Test group
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: ["{{ user }}"]
+      register: test_group
+
+    - name: Test role
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        privileges: [Project.Audit]
+      register: test_role
+
+    - name: Test project
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: closed
+      register: test_project
+
+    - name: Test pool
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        projects: ["{{ project }}"]
+      register: test_pool
+
+    - name: Ids
+      ansible.builtin.set_fact:
+        user_id: "{{ test_user.user.user_id }}"
+        group_id: "{{ test_group.group.user_group_id }}"
+        role_id: "{{ test_role.role.role_id }}"
+        project_path: "/projects/{{ test_project.project.project_id }}"
+        pool_path: "/pools/{{ test_pool.pool.resource_pool_id }}"
+
+    - name: Group may audit the project (check mode)
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group }}"
+        role: "{{ role }}"
+        project: "{{ project }}"
+      check_mode: true
+      register: r
+
+    - name: ACL after check mode
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [acl]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.ace == {}
+          - r.path == project_path
+          - info.acl | selectattr('role_id', 'equalto', role_id) | list == []
+
+    - name: Group may audit the project
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group }}"
+        role: "{{ role }}"
+        project: "{{ project }}"
+      diff: true
+      register: r
+
+    - name: Same entry, by ids and path
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group_id }}"
+        role: "{{ role_id }}"
+        path: "{{ project_path }}"
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.ace.ace_type == 'group'
+          - r.ace.group_id == group_id
+          - r.ace.user_id is none
+          - r.ace.role_id == role_id
+          - r.ace.path == project_path
+          - r.ace.allowed and r.ace.propagate
+          - r.diff.before == {}
+          - r.diff.after.group == group
+          - r.diff.after.role == role
+          - r2 is not changed
+          - r2.ace.ace_id == r.ace.ace_id
+
+    - name: Not below the project
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group }}"
+        role: "{{ role }}"
+        project: "{{ project }}"
+        propagate: false
+      diff: true
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r2 is changed
+          - r2.ace.ace_id == r.ace.ace_id
+          - r2.ace.propagate is false
+          - r2.diff.before.propagate is true
+          - r2.diff.after.propagate is false
+
+    - name: User entry on a path as GNS3 lists it
+      chistokhinsv.gns3v3.gns3_acl:
+        user: "{{ user }}"
+        role: "{{ role }}"
+        path: "/users/{{ user_id }}"
+      register: r
+
+    - name: Same entry, path as GNS3 stores it
+      chistokhinsv.gns3v3.gns3_acl:
+        user: "{{ user }}"
+        role: "{{ role }}"
+        path: "/access/users/{{ user_id }}"
+      register: r2
+
+    - name: Deny on the pool
+      chistokhinsv.gns3v3.gns3_acl:
+        user: "{{ user }}"
+        role: "{{ role }}"
+        pool: "{{ pool }}"
+        allowed: false
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.ace.ace_type == 'user'
+          - r.ace.user_id == user_id
+          - r.ace.group_id is none
+          - r.ace.path == '/access/users/' ~ user_id
+          - r2 is not changed
+          - r3 is changed
+          - r3.ace.allowed is false
+          - r3.ace.path == pool_path
+
+    - name: A path that fits no GNS3 route fails
+      chistokhinsv.gns3v3.gns3_acl:
+        user: "{{ user }}"
+        role: "{{ role }}"
+        path: /projects/not-a-project-id
+      register: r
+      ignore_errors: true
+
+    - name: A missing role fails
+      chistokhinsv.gns3v3.gns3_acl:
+        user: "{{ user }}"
+        role: ansible-it-never
+        path: /
+      register: r2
+      ignore_errors: true
+
+    - name: Removing the entry of a missing user changes nothing
+      chistokhinsv.gns3v3.gns3_acl:
+        user: ansible-it-never
+        role: "{{ role }}"
+        path: /
+        state: absent
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - r.status == 400
+          - r2 is failed
+          - "'not found' in r2.msg"
+          - r3 is not changed
+
+    - name: Take the project away (check mode)
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group }}"
+        role: "{{ role }}"
+        project: "{{ project }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Take the project away
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group }}"
+        role: "{{ role }}"
+        project: "{{ project }}"
+        state: absent
+      diff: true
+      register: r2
+
+    - name: Take the project away again
+      chistokhinsv.gns3v3.gns3_acl:
+        group: "{{ group }}"
+        role: "{{ role }}"
+        project: "{{ project }}"
+        state: absent
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r2.removed | length == 1
+          - r2.diff.after == {}
+          - r3 is not changed
+
+    - name: Delete the pool
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        state: absent
+
+    - name: ACL after deleting the pool
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [acl]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - info.acl | selectattr('path', 'equalto', pool_path) | list == []
+          - info.acl | selectattr('role_id', 'equalto', role_id) | list | length == 1
+
+    - name: Delete the role
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+
+    - name: ACL after deleting the role
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [acl]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - info.acl | selectattr('role_id', 'equalto', role_id) | list == []
+
+  always:
+    - name: Remove the test user
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the test group
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the test role
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the test pool
+      chistokhinsv.gns3v3.gns3_pool:
+        name: "{{ pool }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the test project
+      chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true

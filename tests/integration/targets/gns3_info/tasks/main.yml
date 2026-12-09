@@ -60,6 +60,22 @@
           - r.drawings[0].name == 'title'
           - r.snapshots == []
 
+    - name: Users and access control
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [users, groups, roles, privileges, acl, pools]
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.users | selectattr('is_superadmin') | list | length >= 1
+          - (r.groups | selectattr('name', 'equalto', 'Administrators') | first).members is defined
+          - (r.roles | selectattr('name', 'equalto', 'Auditor') | first).privileges | length > 0
+          - "'Project.Audit' in (r.privileges | map(attribute='name'))"
+          - r.acl is defined
+          - r.pools is defined
+          - r.version is not defined
+
     - name: Wrong password fails without showing it
       chistokhinsv.gns3v3.gns3_info:
         password: ansible-it-wrong-password

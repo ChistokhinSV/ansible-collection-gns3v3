@@ -1,0 +1,154 @@
+---
+- name: Test gns3_group
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    group: ansible-it-group
+    users: [ansible-it-group-u1, ansible-it-group-u2]
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+
+    - name: Test users
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ item }}"
+        user_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_letters', 'digits']) }}"
+      loop: "{{ users }}"
+      no_log: true
+
+    - name: Create with a member (check mode)
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: ["{{ users[0] }}"]
+      check_mode: true
+      register: r
+
+    - name: Groups after check mode
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [groups]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.group == {}
+          - r.members == [users[0]]
+          - group not in (info.groups | map(attribute='name'))
+
+    - name: Create with a member
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: ["{{ users[0] }}"]
+      diff: true
+      register: r
+
+    - name: Create again
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: ["{{ users[0] }}"]
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.group.name == group
+          - r.group.is_builtin is false
+          - r.members == [users[0]]
+          - r.diff.before == {}
+          - r.diff.after.members == [users[0]]
+          - r2 is not changed
+
+    - name: Add the second user, keep the first
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: ["{{ users[1] }}"]
+        append: true
+      register: r
+
+    - name: Exactly the second user
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: ["{{ users[1] }}"]
+      diff: true
+      register: r2
+
+    - name: Members omitted stay as they are
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.members == users
+          - r2 is changed
+          - r2.diff.before.members == users
+          - r2.diff.after.members == [users[1]]
+          - r3 is not changed
+          - r3.members == [users[1]]
+
+    - name: An unknown member fails and changes nothing
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: [ansible-it-never]
+      register: r
+      ignore_errors: true
+
+    - name: Empty the group
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        members: []
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'ansible-it-never' in r.msg"
+          - r2 is changed
+          - r2.members == []
+
+    - name: Delete (check mode)
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+      register: r2
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r3 is not changed
+
+  always:
+    - name: Remove the test group
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ group }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the test users
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ item }}"
+        state: absent
+      loop: "{{ users }}"
+      ignore_errors: true

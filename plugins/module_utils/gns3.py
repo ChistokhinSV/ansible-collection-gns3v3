@@ -17,8 +17,9 @@ from typing import Any
 from ansible.module_utils.basic import AnsibleModule, env_fallback, missing_required_lib
 from ansible.module_utils.common.text.converters import to_native
 
-# 0.7.0: link filters, suspend / resume and captures (0.6.0), Topology.links_between (0.7.0)
-GNS3V3_MIN_VERSION = "0.7.0"
+# 0.8.0: link filters, suspend / resume and captures (0.6.0), Topology.links_between (0.7.0),
+# users, groups, roles, ACL entries and pools (gns3v3.access, 0.8.0)
+GNS3V3_MIN_VERSION = "0.8.0"
 
 # Names the modules import from here (some come from gns3v3 unchanged)
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "FILE_MODES",
     "HAS_GNS3V3",
     "LINK_ENDPOINT_OPTIONS",
+    "acl_path",
     "changed_properties",
     "changed_values",
     "check_endpoints",
@@ -46,7 +48,9 @@ __all__ = [
     "line_svg",
     "node_property",
     "normalize_link_filters",
+    "plan_membership",
     "rectangle_svg",
+    "resolve_privileges",
     "set_drawing_name",
     "sync_file",
     "text_svg",
@@ -63,6 +67,7 @@ try:
         GNS3LinkError,
         GNS3NotFoundError,
     )
+    from gns3v3.access import acl_path, membership_changes, resolve_privileges
     from gns3v3.drawings import (
         drawing_name,
         ellipse_svg,
@@ -101,6 +106,7 @@ except ImportError:
     ellipse_svg = line_svg = rectangle_svg = text_svg = None  # type: ignore[assignment]
     changed_properties = node_property = None  # type: ignore[assignment]
     check_link_filters = normalize_link_filters = None  # type: ignore[assignment]
+    acl_path = membership_changes = resolve_privileges = None  # type: ignore[assignment]
 
 else:
     HAS_GNS3V3 = True
@@ -112,12 +118,8 @@ def gns3_argument_spec() -> dict[str, Any]:
     return dict(
         host=dict(type="str", default="localhost", fallback=(env_fallback, ["GNS3_HOST"])),
         port=dict(type="int", default=80, fallback=(env_fallback, ["GNS3_PORT"])),
-        username=dict(
-            type="str",
-            default="admin",
-            aliases=["user"],
-            fallback=(env_fallback, ["GNS3_USER"]),
-        ),
+        # No alias "user": gns3_acl names the user an entry is for with that option
+        username=dict(type="str", default="admin", fallback=(env_fallback, ["GNS3_USER"])),
         password=dict(type="str", no_log=True, fallback=(env_fallback, ["GNS3_PASSWORD"])),
         use_https=dict(type="bool", default=False, fallback=(env_fallback, ["GNS3_USE_HTTPS"])),
         validate_certs=dict(
@@ -162,7 +164,14 @@ class GNS3Module(AnsibleModule):
 
     def __init__(self, argument_spec: dict[str, Any] | None = None, **kwargs: Any) -> None:
         spec = gns3_argument_spec()
-        spec.update(argument_spec or {})
+        own = argument_spec or {}
+        # A module option must not replace a connection option or alias: the module would
+        # log in with the value meant for the object it manages
+        taken = set(spec) | {alias for option in spec.values() for alias in option.get("aliases", [])}
+        clash = sorted(taken & (set(own) | {a for o in own.values() for a in o.get("aliases", [])}))
+        if clash:
+            raise ValueError("module options clash with connection options: %s" % ", ".join(clash))
+        spec.update(own)
         self._client: Any = None
         super().__init__(argument_spec=spec, **kwargs)
         if not HAS_GNS3V3:
@@ -268,6 +277,59 @@ class GNS3Module(AnsibleModule):
             self.fail_json(msg="Node %r not found in GNS3 project %r" % (ref, project["name"]))
         return node  # type: ignore[return-value]
 
+    # Access control: users, groups, roles and pools by name, else by id
+
+    def _find_named(self, find: Any, list_all: Any, id_key: str, ref: str) -> dict[str, Any] | None:
+        item = find(ref)
+        if item is not None:
+            return item
+        for item in list_all():
+            if item.get(id_key) == ref:
+                return item
+        return None
+
+    def find_user(self, ref: str) -> dict[str, Any] | None:
+        """User by username, else by user_id"""
+        return self._find_named(self.client.find_user, self.client.get_users, "user_id", ref)
+
+    def find_group(self, ref: str) -> dict[str, Any] | None:
+        """User group by name, else by user_group_id"""
+        return self._find_named(
+            self.client.find_group, self.client.get_groups, "user_group_id", ref
+        )
+
+    def find_role(self, ref: str) -> dict[str, Any] | None:
+        """Role by name, else by role_id"""
+        return self._find_named(self.client.find_role, self.client.get_roles, "role_id", ref)
+
+    def find_pool(self, ref: str) -> dict[str, Any] | None:
+        """Resource pool by name, else by resource_pool_id"""
+        return self._find_named(
+            self.client.find_pool, self.client.get_pools, "resource_pool_id", ref
+        )
+
+    def resolve_all(self, kind: str, refs: list[str]) -> list[dict[str, Any]]:
+        """The users, groups, projects or roles that refs name; fails naming every missing one
+
+        kind: user, group, project or role.
+        """
+        find = {
+            "user": self.find_user,
+            "group": self.find_group,
+            "project": self.find_project,
+            "role": self.find_role,
+        }[kind]
+        found, missing = [], []
+        for ref in refs:
+            item = find(ref)
+            if item is None:
+                missing.append(ref)
+            else:
+                found.append(item)
+        if missing:
+            self.fail_json(msg="GNS3 %s not found: %s" % (kind, ", ".join(missing)))
+        return found
+
 
 def changed_values(wanted: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     """Keys of wanted whose value differs from current (None in wanted = leave as is)"""
@@ -276,6 +338,19 @@ def changed_values(wanted: dict[str, Any], current: dict[str, Any]) -> dict[str,
         for key, value in wanted.items()
         if value is not None and current.get(key) != value
     }
+
+
+def plan_membership(
+    current: list[str], requested: list[str], append: bool
+) -> tuple[list[str], list[str], list[str]]:
+    """(ids wanted, ids to add, ids to remove) for a member list
+
+    append keeps the current ids and adds the requested ones; otherwise the requested ids
+    become the whole list.
+    """
+    wanted = list(dict.fromkeys((list(current) if append else []) + list(requested)))
+    add, remove = membership_changes(current, wanted)
+    return wanted, add, remove
 
 
 # Links: gns3_link and gns3_capture

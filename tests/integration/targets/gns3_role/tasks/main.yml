@@ -1,0 +1,141 @@
+---
+- name: Test gns3_role
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    role: ansible-it-role
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+
+    - name: Create with privileges (check mode)
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        description: Ansible IT role
+        privileges: [Project.Audit, Node.Console]
+      check_mode: true
+      register: r
+
+    - name: Roles after check mode
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [roles, privileges]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.role == {}
+          - r.privileges == ['Node.Console', 'Project.Audit']
+          - role not in (info.roles | map(attribute='name'))
+          - "'Project.Audit' in (info.privileges | map(attribute='name'))"
+
+    - name: Create with privileges
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        description: Ansible IT role
+        privileges: [Project.Audit, Node.Console]
+      diff: true
+      register: r
+
+    - name: Create again, privileges in another order
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        description: Ansible IT role
+        privileges: [Node.Console, Project.Audit]
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.role.name == role
+          - r.role.description == 'Ansible IT role'
+          - r.role.is_builtin is false
+          - r.privileges == ['Node.Console', 'Project.Audit']
+          - r.role.privileges | map(attribute='name') | sort == ['Node.Console', 'Project.Audit']
+          - r.diff.after.privileges == ['Node.Console', 'Project.Audit']
+          - r2 is not changed
+
+    - name: Add a privilege by id, keep the others
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        privileges: ["{{ (info.privileges | selectattr('name', 'equalto', 'Link.Capture') | first).privilege_id }}"]
+        append: true
+      register: r
+
+    - name: Exactly one privilege, new description
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        description: Ansible IT role, changed
+        privileges: [Link.Capture]
+      diff: true
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.privileges == ['Link.Capture', 'Node.Console', 'Project.Audit']
+          - r2 is changed
+          - r2.privileges == ['Link.Capture']
+          - r2.role.description == 'Ansible IT role, changed'
+          - r2.diff.before.privileges == ['Link.Capture', 'Node.Console', 'Project.Audit']
+          - r2.diff.before.description == 'Ansible IT role'
+
+    - name: An unknown privilege fails and lists the known ones
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        privileges: [Node.Teleport]
+      register: r
+      ignore_errors: true
+
+    - name: No privileges
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        privileges: []
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'Node.Teleport' in r.msg"
+          - "'Project.Audit' in r.msg"
+          - r2 is changed
+          - r2.privileges == []
+
+    - name: Delete (check mode)
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+      register: r2
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r3 is not changed
+
+  always:
+    - name: Remove the test role
+      chistokhinsv.gns3v3.gns3_role:
+        name: "{{ role }}"
+        state: absent
+      ignore_errors: true

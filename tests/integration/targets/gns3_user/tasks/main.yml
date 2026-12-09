@@ -1,0 +1,225 @@
+---
+- name: Test gns3_user
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    user: ansible-it-user1
+    group_a: ansible-it-user-ga
+    group_b: ansible-it-user-gb
+    first_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_letters', 'digits']) }}"
+    second_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_letters', 'digits']) }}"
+  block:
+    - name: Start clean
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+
+    - name: Test groups
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ item }}"
+      loop: ["{{ group_a }}", "{{ group_b }}"]
+
+    - name: Passwords for this run
+      ansible.builtin.set_fact:
+        password1: "{{ first_password }}"
+        password2: "{{ second_password }}"
+      no_log: true
+
+    - name: Create (check mode)
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        user_password: "{{ password1 }}"
+        groups: ["{{ group_a }}"]
+      check_mode: true
+      register: r
+
+    - name: Users after check mode
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [users]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.user == {}
+          - r.groups == [group_a]
+          - user not in (info.users | map(attribute='username'))
+
+    - name: Create
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        user_password: "{{ password1 }}"
+        full_name: Ansible IT user
+        email: ansible-it-user1@example.com
+        groups: ["{{ group_a }}"]
+      diff: true
+      register: r
+
+    - name: Create again
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        user_password: "{{ password1 }}"
+        full_name: Ansible IT user
+        email: ansible-it-user1@example.com
+        groups: ["{{ group_a }}"]
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.password_changed
+          - r.user.username == user
+          - r.user.full_name == 'Ansible IT user'
+          - r.user.is_active
+          - not r.user.is_superadmin
+          - r.groups == [group_a]
+          - r.diff.after.groups == [group_a]
+          - password1 not in (r | to_json)
+          - r2 is not changed
+          - not r2.password_changed
+
+    - name: Log in as the new user
+      chistokhinsv.gns3v3.gns3_info:
+        username: "{{ user }}"
+        password: "{{ password1 }}"
+        gather: [users]
+      register: login1
+      ignore_errors: true
+
+    - name: Set a new password
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        user_password: "{{ password2 }}"
+        update_password: always
+      register: r
+
+    - name: Log in with the old password
+      chistokhinsv.gns3v3.gns3_info:
+        username: "{{ user }}"
+        password: "{{ password1 }}"
+        gather: [users]
+      register: login2
+      ignore_errors: true
+
+    - name: Log in with the new password
+      chistokhinsv.gns3v3.gns3_info:
+        username: "{{ user }}"
+        password: "{{ password2 }}"
+        gather: [users]
+      register: login3
+      ignore_errors: true
+
+    # A user without ACL entries may log in but not list users: 403, not 401
+    - ansible.builtin.assert:
+        that:
+          - login1.status | default(200) != 401
+          - r is changed
+          - r.password_changed
+          - login2 is failed
+          - login2.status == 401
+          - login3.status | default(200) != 401
+
+    - name: Exactly the other group
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        groups: ["{{ group_b }}"]
+      diff: true
+      register: r
+
+    - name: Add the first group again, keep the other
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        groups: ["{{ group_a }}"]
+        append: true
+      register: r2
+
+    - name: Members of the test groups
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [groups]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.groups == [group_b]
+          - r.diff.before.groups == [group_a]
+          - r2 is changed
+          - r2.groups == [group_a, group_b]
+          - (info.groups | selectattr('name', 'equalto', group_a) | first).members == [user]
+
+    - name: Deactivate, same e-mail
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        email: ansible-it-user1@example.com
+        is_active: false
+      diff: true
+      register: r
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.user.is_active is false
+          - r.diff.before.is_active is true
+          - r.diff.after.is_active is false
+
+    - name: A missing user without a password fails
+      chistokhinsv.gns3v3.gns3_user:
+        name: ansible-it-never
+      register: r
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'give user_password' in r.msg"
+
+    - name: Delete (check mode)
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Delete
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+      register: r2
+
+    - name: Delete again
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+      register: r3
+
+    - name: Users and groups after delete
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [users, groups]
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r3 is not changed
+          - user not in (info.users | map(attribute='username'))
+          - (info.groups | selectattr('name', 'equalto', group_b) | first).members == []
+
+  always:
+    - name: Remove the test user
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ user }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the test groups
+      chistokhinsv.gns3v3.gns3_group:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ group_a }}", "{{ group_b }}"]
+      ignore_errors: true

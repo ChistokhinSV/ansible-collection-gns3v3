@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml/badge.svg)](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml) · [Ansible Galaxy](https://galaxy.ansible.com/ui/repo/published/chistokhinsv/gns3v3/)
 
-Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links (with filters, suspension and packet captures), snapshots, templates, images, project and node files, drawings. Its inventory plugin turns the nodes of a lab into inventory hosts.
+Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links (with filters, suspension and packet captures), snapshots, templates, images, project and node files, drawings, and who may use them: users, groups, roles, ACL entries and resource pools. Its inventory plugin turns the nodes of a lab into inventory hosts.
 
 The modules use the [gns3v3](https://pypi.org/project/gns3v3/) Python library. Each one reads the current state first and changes only what differs, so you can run a playbook again with the same result. Check mode and diff mode work wherever the module documents them.
 
@@ -22,7 +22,12 @@ Not affiliated with the GNS3 project.
 | `gns3_project_file` | module | Write and fetch files in a project folder |
 | `gns3_node_file` | module | Write and fetch files of a node (Docker nodes, for example) |
 | `gns3_drawing` | module | Rectangles, ellipses, lines, text and raw SVG on the project canvas, by name |
-| `gns3_info` | module | Server version, computes, projects, templates, images; one project's nodes, links, drawings and snapshots |
+| `gns3_user` | module | Create, change, lock and delete users; their passwords and groups |
+| `gns3_group` | module | Create and delete user groups; set their members |
+| `gns3_role` | module | Create, describe and delete roles; set their privileges |
+| `gns3_acl` | module | Give a role to a user or group on a path, project or pool (ACL entries) |
+| `gns3_pool` | module | Create and delete resource pools; set their projects |
+| `gns3_info` | module | Server version, computes, projects, templates, images, users, groups, roles, privileges, ACL and pools; one project's nodes, links, drawings and snapshots |
 | `gns3` | inventory | One host per node, with `gns3_*` variables and groups per project and node type |
 
 Every module has its documentation: `ansible-doc chistokhinsv.gns3v3.gns3_node`.
@@ -30,21 +35,21 @@ Every module has its documentation: `ansible-doc chistokhinsv.gns3v3.gns3_node`.
 ## Requirements
 
 - ansible-core 2.20 or later
-- `gns3v3` 0.7.0 or later on the host that runs the modules, usually the controller (`hosts: localhost`): `pip install -r requirements.txt` from this collection, or `pip install gns3v3`
+- `gns3v3` 0.8.0 or later on the host that runs the modules, usually the controller (`hosts: localhost`): `pip install -r requirements.txt` from this collection, or `pip install gns3v3`
 - A GNS3 server 3.0 or later
 
 ## Installation
 
 ```bash
 ansible-galaxy collection install chistokhinsv.gns3v3
-pip install "gns3v3>=0.7.0"
+pip install "gns3v3>=0.8.0"
 ```
 
 From a checkout of this repository:
 
 ```bash
 just build    # or: ansible-galaxy collection build
-ansible-galaxy collection install chistokhinsv-gns3v3-0.2.0.tar.gz
+ansible-galaxy collection install chistokhinsv-gns3v3-0.3.0.tar.gz
 ```
 
 ## Connection
@@ -172,6 +177,37 @@ The modules form the action group `chistokhinsv.gns3v3.gns3`, so you can set the
 
 `filters` states the whole set: filters you leave out are removed. `suspend: true` cuts a link without deleting it.
 
+## Example: student accounts for a course
+
+```yaml
+    - name: A role for lab work
+      chistokhinsv.gns3v3.gns3_role:
+        name: lab-operator
+        description: Open consoles, start and stop nodes, capture
+        privileges: [Project.Audit, Node.Audit, Node.Console, Node.PowerMgmt, Link.Audit, Link.Capture]
+
+    - name: Student accounts (the password is sent only when the account is created)
+      chistokhinsv.gns3v3.gns3_user:
+        name: "{{ item }}"
+        user_password: "{{ initial_password }}"
+        groups: [students]
+      loop: [student01, student02]
+      no_log: true
+
+    - name: The course labs in one pool
+      chistokhinsv.gns3v3.gns3_pool:
+        name: course-labs
+        projects: [ospf-lab, bgp-lab]
+
+    - name: Students may work in every lab of the pool
+      chistokhinsv.gns3v3.gns3_acl:
+        group: students
+        role: lab-operator
+        pool: course-labs
+```
+
+`groups` (on a user), `members` (on a group), `privileges` and `projects` state the whole list; add `append: true` to add without removing. `gns3_info` with `gather: [users, groups, roles, acl, pools]` shows who may do what.
+
 ## Inventory
 
 The inventory configuration file name must end with `gns3.yml` or `gns3.yaml`:
@@ -216,6 +252,11 @@ Host variables: `gns3_node_id`, `gns3_node_name`, `gns3_node_type`, `gns3_status
 - Uploading an image over an existing name fails in GNS3. `gns3_image` with `force: true` deletes the old image, then uploads.
 - Ethernet switches always report `started`.
 - GNS3 3.0 never clears a link's filters in place, and a resumed link without filters keeps dropping packets (fixed in 3.1). On 3.0, `gns3_link` therefore deletes and re-creates the link when `filters: {}` removes the last filter, or `suspend: false` resumes a link without filters. The link gets a new `link_id` (the result has `recreated: true`, `previous_link_id` and the new link), and a capture on it ends.
+- GNS3 never returns a password, so `gns3_user` cannot tell whether one differs. It sends `user_password` when it creates the user; `update_password: always` sends it on every run and reports a change each time.
+- An ACL entry is known by its user or group, role and path. GNS3 3.0 can store the same entry twice; `gns3_acl` keeps one and deletes the copies. Deleting a user, group, role or pool also deletes the ACL entries on its path, which GNS3 3.0 leaves behind.
+- The built-in groups and roles cannot be renamed or deleted, but their members and privileges can change. Changing the privileges of a built-in role changes what every entry with that role allows.
+- Taking a project out of one pool takes it out of every pool on GNS3 3.0; `gns3_pool` puts it back into the others.
+- A project in a pool is hidden from users whose rights come from an entry on `/projects`: give them an entry on the pool. GNS3 3.0 keeps a record of each project that was in a pool when the pool or the project was deleted; the project stays hidden, and a later project of the same name cannot join any pool (500). `gns3_pool` with `state: absent` empties the pool first. Take a project out of its pools before you delete it.
 - A capture needs a running node on the link; it ends when a node of the link stops. GNS3 streams a capture only while it runs, so `gns3_capture` saves it (`dest`) before it stops it.
 
 ## Development
@@ -234,7 +275,7 @@ just build
 
 ### Integration tests
 
-They create and delete projects, nodes, templates and images named `ansible-it-*` on a real GNS3 server, and clean up after themselves. They never prune or install images. Use a lab server, not one that others depend on.
+They create and delete projects, nodes, templates, images, users, groups, roles, ACL entries and pools named `ansible-it-*` on a real GNS3 server, and clean up after themselves. They never prune or install images, and never change the admin user or the built-in groups and roles. Use a lab server, not one that others depend on.
 
 `just integration` reads the connection from an env file, `~/.gns3-mcp/.env` by default (set `GNS3_ENV_FILE` for another one):
 
