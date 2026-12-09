@@ -17,12 +17,14 @@ from typing import Any
 from ansible.module_utils.basic import AnsibleModule, env_fallback, missing_required_lib
 from ansible.module_utils.common.text.converters import to_native
 
-GNS3V3_MIN_VERSION = "0.4.0"
+# 0.7.0: link filters, suspend / resume and captures (0.6.0), Topology.links_between (0.7.0)
+GNS3V3_MIN_VERSION = "0.7.0"
 
 # Names the modules import from here (some come from gns3v3 unchanged)
 __all__ = [
     "GNS3APIError",
     "GNS3AmbiguousNameError",
+    "GNS3ConflictError",
     "GNS3Error",
     "GNS3LinkError",
     "GNS3Module",
@@ -30,14 +32,20 @@ __all__ = [
     "FILE_ARGUMENT_SPEC",
     "FILE_MODES",
     "HAS_GNS3V3",
+    "LINK_ENDPOINT_OPTIONS",
     "changed_properties",
     "changed_values",
+    "check_endpoints",
+    "check_link_filters",
+    "describe_port",
     "drawing_name",
     "ellipse_svg",
     "error_details",
+    "find_endpoint_link",
     "gns3_argument_spec",
     "line_svg",
     "node_property",
+    "normalize_link_filters",
     "rectangle_svg",
     "set_drawing_name",
     "sync_file",
@@ -50,6 +58,7 @@ try:
         GNS3AmbiguousNameError,
         GNS3APIError,
         GNS3Client,
+        GNS3ConflictError,
         GNS3Error,
         GNS3LinkError,
         GNS3NotFoundError,
@@ -62,6 +71,7 @@ try:
         set_drawing_name,
         text_svg,
     )
+    from gns3v3.links import check_link_filters, normalize_link_filters
     from gns3v3.nodes import changed_properties, node_property
 except ImportError:
     HAS_GNS3V3 = False
@@ -78,6 +88,9 @@ except ImportError:
     class GNS3NotFoundError(GNS3APIError):  # type: ignore[no-redef]
         pass
 
+    class GNS3ConflictError(GNS3APIError):  # type: ignore[no-redef]
+        pass
+
     class GNS3AmbiguousNameError(GNS3Error):  # type: ignore[no-redef]
         pass
 
@@ -87,6 +100,7 @@ except ImportError:
     drawing_name = set_drawing_name = None  # type: ignore[assignment]
     ellipse_svg = line_svg = rectangle_svg = text_svg = None  # type: ignore[assignment]
     changed_properties = node_property = None  # type: ignore[assignment]
+    check_link_filters = normalize_link_filters = None  # type: ignore[assignment]
 
 else:
     HAS_GNS3V3 = True
@@ -262,6 +276,102 @@ def changed_values(wanted: dict[str, Any], current: dict[str, Any]) -> dict[str,
         for key, value in wanted.items()
         if value is not None and current.get(key) != value
     }
+
+
+# Links: gns3_link and gns3_capture
+
+# One end of a link (the endpoints option): a node, and a port by name or by numbers
+LINK_ENDPOINT_OPTIONS = dict(
+    node=dict(type="str", required=True),
+    port=dict(type="str"),
+    adapter=dict(type="int"),
+    port_number=dict(type="int", default=0),
+)
+
+
+def check_endpoints(module: Any, endpoints: list[dict[str, Any]]) -> None:
+    """Fail unless there are two ends, none naming its port both by name and by number"""
+    if len(endpoints) != 2:
+        module.fail_json(msg="endpoints must name exactly two ends")
+    for end in endpoints:
+        if end.get("port") is not None and end.get("adapter") is not None:
+            module.fail_json(msg="endpoint %r: give port or adapter, not both" % end["node"])
+
+
+def _endpoint_port(topology: Any, end: dict[str, Any]) -> Any:
+    """The Port an end names; None for an end that gives only its node"""
+    if end.get("port") is not None:
+        return topology.port_by_spec(end["node"], end["port"])
+    if end.get("adapter") is not None:
+        return topology.port_by_spec(end["node"], (end["adapter"], end.get("port_number") or 0))
+    return None
+
+
+def describe_port(port: Any, end: dict[str, Any] | None = None) -> dict[str, Any]:
+    """An end as the modules return it; only the node when no port is known"""
+    if port is None:
+        return {"node": (end or {}).get("node")}
+    return {
+        "node": port.node_name,
+        "node_id": port.node_id,
+        "adapter": port.adapter,
+        "port_number": port.port,
+        "port": port.name,
+    }
+
+
+def _same_port(a: Any, b: Any) -> bool:
+    return (a.node_id, a.adapter, a.port) == (b.node_id, b.adapter, b.port)
+
+
+def find_endpoint_link(
+    module: Any, topology: Any, endpoints: list[dict[str, Any]]
+) -> tuple[dict[str, Any] | None, list[Any]]:
+    """The link between two ends, or None, and the two ends as Ports (None if unknown)
+
+    An end that names its port must be on the link; an end that gives only its node matches
+    any port of that node (Topology.links_between). When that leaves more than one link the
+    module fails and lists them. With a link found, the ends are its ports, in the order of
+    `endpoints`.
+    """
+    ports = [_endpoint_port(topology, end) for end in endpoints]
+    if ports[0] is not None and ports[1] is not None:
+        return topology.find_link(ports[0], ports[1]), ports
+    links = topology.links_between(endpoints[0]["node"], endpoints[1]["node"])
+    for port in ports:
+        if port is not None:
+            links = [
+                link
+                for link in links
+                if any(_same_port(port, end) for end in topology.link_ports(link))
+            ]
+    if len(links) > 1:
+        module.fail_json(
+            msg="%d links connect %s and %s; name the port of one end"
+            % (len(links), endpoints[0]["node"], endpoints[1]["node"]),
+            links=[
+                {
+                    "link_id": link["link_id"],
+                    "endpoints": [describe_port(p) for p in topology.link_ports(link)],
+                }
+                for link in links
+            ],
+        )
+    if not links:
+        return None, ports
+    link = links[0]
+    ends = topology.link_ports(link)
+    if len(ends) == 2:
+        first, second = ends
+        # Keep the order of endpoints: swap when the first end is the second endpoint's
+        if (ports[0] is not None and not _same_port(ports[0], first)) or (
+            ports[1] is not None and _same_port(ports[1], first)
+        ):
+            first, second = second, first
+        elif ports[0] is None and ports[1] is None and first.node_name != endpoints[0]["node"]:
+            first, second = second, first
+        ports = [first, second]
+    return link, ports
 
 
 # Files: gns3_project_file and gns3_node_file

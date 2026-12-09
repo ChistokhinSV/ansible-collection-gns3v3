@@ -2,6 +2,7 @@
 requires_ansible: '>=2.20.0'
 action_groups:
   gns3:
+    - gns3_capture
     - gns3_drawing
     - gns3_image
     - gns3_info

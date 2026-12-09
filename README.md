@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml/badge.svg)](https://github.com/ChistokhinSV/ansible-collection-gns3v3/actions/workflows/ci.yml) · [Ansible Galaxy](https://galaxy.ansible.com/ui/repo/published/chistokhinsv/gns3v3/)
 
-Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links, snapshots, templates, images, project and node files, drawings. Its inventory plugin turns the nodes of a lab into inventory hosts.
+Ansible collection for [GNS3](https://www.gns3.com/) v3 network labs. It builds and changes labs through the GNS3 v3 API: projects, nodes, links (with filters, suspension and packet captures), snapshots, templates, images, project and node files, drawings. Its inventory plugin turns the nodes of a lab into inventory hosts.
 
 The modules use the [gns3v3](https://pypi.org/project/gns3v3/) Python library. Each one reads the current state first and changes only what differs, so you can run a playbook again with the same result. Check mode and diff mode work wherever the module documents them.
 
@@ -14,7 +14,8 @@ Not affiliated with the GNS3 project.
 | --- | --- | --- |
 | `gns3_project` | module | Create, delete, open, close, import, clone and export projects; project settings |
 | `gns3_node` | module | Create nodes from templates, change their settings and position, start, stop, suspend, restart, delete |
-| `gns3_link` | module | Connect and disconnect node ports, by port name or adapter/port number |
+| `gns3_link` | module | Connect and disconnect node ports, by port name or adapter/port number; link filters (delay, loss, corruption, BPF), suspend and resume |
+| `gns3_capture` | module | Start and stop packet captures on links; save them as pcap files |
 | `gns3_snapshot` | module | Create, delete and restore snapshots |
 | `gns3_template` | module | Create, clone, change and delete templates |
 | `gns3_image` | module | Upload, create (empty QEMU disks) and delete images |
@@ -29,21 +30,21 @@ Every module has its documentation: `ansible-doc chistokhinsv.gns3v3.gns3_node`.
 ## Requirements
 
 - ansible-core 2.20 or later
-- `gns3v3` 0.4.0 or later on the host that runs the modules, usually the controller (`hosts: localhost`): `pip install -r requirements.txt` from this collection, or `pip install gns3v3`
+- `gns3v3` 0.7.0 or later on the host that runs the modules, usually the controller (`hosts: localhost`): `pip install -r requirements.txt` from this collection, or `pip install gns3v3`
 - A GNS3 server 3.0 or later
 
 ## Installation
 
 ```bash
 ansible-galaxy collection install chistokhinsv.gns3v3
-pip install "gns3v3>=0.4.0"
+pip install "gns3v3>=0.7.0"
 ```
 
 From a checkout of this repository:
 
 ```bash
 just build    # or: ansible-galaxy collection build
-ansible-galaxy collection install chistokhinsv-gns3v3-0.1.0.tar.gz
+ansible-galaxy collection install chistokhinsv-gns3v3-0.2.0.tar.gz
 ```
 
 ## Connection
@@ -134,6 +135,43 @@ The modules form the action group `chistokhinsv.gns3v3.gns3`, so you can set the
         name: baseline
 ```
 
+## Example: a bad WAN link and a capture
+
+```yaml
+    - name: 80 ms delay and 2 % loss between R1 and R2 (found by node names)
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ lab }}"
+        endpoints: [{node: R1}, {node: R2}]
+        filters:
+          delay: [80, 10]      # latency ms, jitter ms
+          packet_loss: 2       # percent
+
+    - name: Capture on that link
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ lab }}"
+        endpoints: [{node: R1}, {node: R2}]
+
+    - name: Some traffic
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Save the capture, then stop it
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ lab }}"
+        endpoints: [{node: R1}, {node: R2}]
+        state: stopped
+        dest: r1-r2.pcap
+        idle: 3                # end the file 3 s after the last packet
+
+    - name: A clean link again
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ lab }}"
+        endpoints: [{node: R1}, {node: R2}]
+        filters: {}
+```
+
+`filters` states the whole set: filters you leave out are removed. `suspend: true` cuts a link without deleting it.
+
 ## Inventory
 
 The inventory configuration file name must end with `gns3.yml` or `gns3.yaml`:
@@ -177,6 +215,8 @@ Host variables: `gns3_node_id`, `gns3_node_name`, `gns3_node_type`, `gns3_status
 - GNS3 creates no folders when it writes a project file, so a write into a folder that does not exist fails. A new project has no folders at all, not even `project-files/`.
 - Uploading an image over an existing name fails in GNS3. `gns3_image` with `force: true` deletes the old image, then uploads.
 - Ethernet switches always report `started`.
+- GNS3 3.0 never clears a link's filters in place, and a resumed link without filters keeps dropping packets (fixed in 3.1). On 3.0, `gns3_link` therefore deletes and re-creates the link when `filters: {}` removes the last filter, or `suspend: false` resumes a link without filters. The link gets a new `link_id` (the result has `recreated: true`, `previous_link_id` and the new link), and a capture on it ends.
+- A capture needs a running node on the link; it ends when a node of the link stops. GNS3 streams a capture only while it runs, so `gns3_capture` saves it (`dest`) before it stops it.
 
 ## Development
 

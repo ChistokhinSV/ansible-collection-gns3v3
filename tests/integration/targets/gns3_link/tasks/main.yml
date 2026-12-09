@@ -110,6 +110,240 @@
     - ansible.builtin.assert:
         that: r is changed
 
+    - name: Server version (GNS3 3.0 re-creates links to clear filters)
+      chistokhinsv.gns3v3.gns3_info:
+        gather: [version]
+      register: server
+
+    - name: Filters on the pc2-sw1 link, found by node names (check mode)
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters:
+          delay: [50, 5]
+          packet_loss: 10
+      check_mode: true
+      diff: true
+      register: r
+
+    - name: Filters
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters:
+          delay: [50, 5]
+          packet_loss: 10
+      register: filtered
+
+    - name: Same filters, numbers as text
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: sw1}, {node: pc2, port: Ethernet0}]
+        filters:
+          delay: ["50", "5"]
+          packet_loss: ["10"]
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.link.filters == {}
+          - "r.diff.after.filters == {'delay': [50, 5], 'packet_loss': [10]}"
+          - r.endpoints[0].node == 'pc2'
+          - r.endpoints[0].port == 'Ethernet0'
+          - r.endpoints[1].port == 'Ethernet2'
+          - filtered is changed
+          - "filtered.link.filters == {'delay': [50, 5], 'packet_loss': [10]}"
+          - filtered.recreated is false
+          - r3 is not changed
+          - r3.endpoints[0].node == 'sw1'
+
+    - name: Replace the set
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters:
+          bpf: icmp
+      register: replaced
+
+    - name: An unknown filter is refused
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters:
+          jam: 1
+      register: r2
+      ignore_errors: true
+
+    - name: A value out of range is refused
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters:
+          packet_loss: 150
+      register: r3
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - replaced is changed
+          - "replaced.link.filters == {'bpf': ['icmp']}"
+          - replaced.link.link_id == filtered.link.link_id
+          - r2 is failed
+          - r2.reason == 'unknown_filter'
+          - r3 is failed
+          - r3.reason == 'bad_filter_value'
+
+    - name: Suspend
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        suspend: true
+      register: r
+
+    - name: Suspend again
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        suspend: true
+      register: r2
+
+    - name: Resume (the link has a filter, so it stays the same link)
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        suspend: false
+      register: r3
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.link.suspend is true
+          - r2 is not changed
+          - r3 is changed
+          - r3.link.suspend is false
+          - r3.recreated is false
+          - r3.link.link_id == r.link.link_id
+
+    - name: Suspend once more
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        suspend: true
+      register: suspended
+
+    - name: Remove every filter and resume
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters: {}
+        suspend: false
+      diff: true
+      register: r
+
+    - name: Remove every filter again
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        filters: {}
+        suspend: false
+      register: r2
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.link.filters == {}
+          - r.link.suspend is false
+          - "r.diff.before == {'state': 'present', 'filters': {'bpf': ['icmp']}, 'suspend': true}"
+          - "r.diff.after == {'state': 'present', 'filters': {}, 'suspend': false}"
+          - r.recreated == (r.link.link_id != suspended.link.link_id)
+          - not r.recreated or r.previous_link_id == suspended.link.link_id
+          - not legacy or r.recreated
+          - r2 is not changed
+          - r2.recreated is false
+          - r2.link.link_id == r.link.link_id
+      vars:
+        legacy: "{{ server.version.version is version('3.1', '<') }}"
+
+    - name: Suspend the link without filters
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        suspend: true
+      register: suspended
+
+    - name: Resume it
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc2}, {node: sw1}]
+        suspend: false
+      register: r
+
+    - name: Project links after the re-creations
+      chistokhinsv.gns3v3.gns3_info:
+        gather: []
+        project: "{{ project }}"
+      register: info
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.link.suspend is false
+          - r.recreated == (r.link.link_id != suspended.link.link_id)
+          - not legacy or r.recreated
+          - info.links | length == 2
+          - r.link.link_id in info.links | map(attribute='link_id')
+      vars:
+        legacy: "{{ server.version.version is version('3.1', '<') }}"
+
+    - name: Second switch
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: sw2
+        template: Ethernet switch
+
+    - name: Filters on a switch-to-switch link are refused (the link is created first)
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: sw1, port: Ethernet3}
+          - {node: sw2, port: Ethernet1}
+        filters:
+          delay: 10
+      register: r
+      ignore_errors: true
+
+    - name: No filters on it is fine
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: sw1}, {node: sw2}]
+        filters: {}
+      register: r2
+
+    - name: To create a link, both ports are needed
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: pc1}, {node: sw2}]
+      register: r3
+      ignore_errors: true
+
+    - name: Remove the switch link by node names
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints: [{node: sw2}, {node: sw1}]
+        state: absent
+      register: r4
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - r is changed
+          - r.reason == 'filters_not_supported'
+          - r2 is not changed
+          - r3 is failed
+          - "'name the port of both ends' in r3.msg"
+          - r4 is changed
+
     - name: Disconnect
       chistokhinsv.gns3v3.gns3_link:
         project: "{{ project }}"

@@ -52,7 +52,7 @@ options:
     type: float
     default: 30
 requirements:
-  - gns3v3 >= 0.4.0 (Python library, on the host that runs the module)
+  - gns3v3 >= 0.7.0 (Python library, on the host that runs the module)
 notes:
   - "The modules talk to the GNS3 API, not to lab devices. Run them on the controller
     (C(hosts: localhost)) or delegate them to a host that can reach the GNS3 server."

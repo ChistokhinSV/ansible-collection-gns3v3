@@ -1,0 +1,237 @@
+---
+- name: Test gns3_capture
+  module_defaults:
+    group/chistokhinsv.gns3v3.gns3:
+      host: "{{ gns3_host }}"
+      port: "{{ gns3_port }}"
+      username: "{{ gns3_user }}"
+      password: "{{ gns3_password }}"
+      use_https: "{{ gns3_use_https }}"
+  vars:
+    project: ansible-it-capture
+    pcs: [{node: pc1}, {node: pc2}]
+    pcap_magic: [d4c3b2a1, a1b2c3d4, 4d3cb2a1, a1b23c4d]
+  block:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: opened
+
+    - name: Two PCs
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: "{{ item }}"
+        template: VPCS
+      loop: [pc1, pc2]
+
+    - name: Addresses; pc2 pings pc1 when it boots
+      chistokhinsv.gns3v3.gns3_node_file:
+        project: "{{ project }}"
+        node: "{{ item.node }}"
+        path: startup.vpc
+        content: "{{ item.script }}"
+      loop:
+        - {node: pc1, script: "set pcname pc1\nip 198.51.100.1/24\n"}
+        - {node: pc2, script: "set pcname pc2\nip 198.51.100.2/24\nping 198.51.100.1 -c 5\n"}
+
+    - name: Link them
+      chistokhinsv.gns3v3.gns3_link:
+        project: "{{ project }}"
+        endpoints:
+          - {node: pc1, port: Ethernet0}
+          - {node: pc2, port: Ethernet0}
+      register: link
+
+    - name: No capture while both PCs are stopped
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+      register: r
+      ignore_errors: true
+
+    - name: dest without a limit is refused
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        dest: "{{ output_dir }}/never.pcap"
+      register: r2
+      ignore_errors: true
+
+    - name: Neither link_id nor endpoints
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+      register: r3
+      ignore_errors: true
+
+    - ansible.builtin.assert:
+        that:
+          - r is failed
+          - r.status == 409
+          - "'must be running' in r.msg"
+          - r2 is failed
+          - "'duration, idle or max_bytes' in r2.msg"
+          - r3 is failed
+
+    - name: Start pc1
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc1
+        state: started
+
+    - name: Start a capture (check mode)
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        file_name: ansible-it.pcap
+      check_mode: true
+      diff: true
+      register: r
+
+    - name: Start a capture
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        file_name: ansible-it.pcap
+      register: r2
+
+    - name: Start it again, by link_id
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        link_id: "{{ link.link.link_id }}"
+        file_name: ansible-it.pcap
+      register: r3
+
+    - name: Start it again, without a file name
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+      register: r4
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.link.capturing is false
+          - r.capturing is true
+          - "r.diff.before == {'capturing': false, 'capture_file_name': ''}"
+          - "r.diff.after == {'capturing': true, 'capture_file_name': 'ansible-it.pcap'}"
+          - r2 is changed
+          - r2.capturing is true
+          - r2.capture_file_name == 'ansible-it.pcap'
+          - r2.link.capture_file_path is search('ansible-it.pcap$')
+          - r2.endpoints[0].node == 'pc1'
+          - r3 is not changed
+          - r4 is not changed
+
+    - name: Start pc2; it pings pc1
+      chistokhinsv.gns3v3.gns3_node:
+        project: "{{ project }}"
+        name: pc2
+        state: started
+
+    - name: Let the pings pass
+      ansible.builtin.pause:
+        seconds: 8
+
+    - name: Save what the capture has so far; it keeps running
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        dest: "{{ output_dir }}/running.pcap"
+        idle: 3
+        duration: 30
+      register: running
+
+    - name: File header of the saved capture
+      ansible.builtin.command:
+        argv: [python3, -c, "import sys; print(open(sys.argv[1], 'rb').read(4).hex())", "{{ output_dir }}/running.pcap"]
+      register: magic
+      changed_when: false
+
+    - ansible.builtin.assert:
+        that:
+          - running is changed
+          - running.capturing is true
+          - running.saved.changed is true
+          - running.saved.packets > 0
+          - running.saved.bytes > 24
+          - running.saved.ended in ['idle', 'duration']
+          - magic.stdout in pcap_magic
+
+    - name: Save to the same file again with a size limit
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        dest: "{{ output_dir }}/small.pcap"
+        max_bytes: 100
+        idle: 3
+      register: small
+
+    - name: Another file name restarts the capture
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        file_name: ansible-it-2.pcap
+      register: restarted
+
+    - ansible.builtin.assert:
+        that:
+          - small.saved.bytes <= 100
+          - small.saved.ended == 'max_bytes'
+          - restarted is changed
+          - restarted.capture_file_name == 'ansible-it-2.pcap'
+
+    - name: Save, then stop (check mode)
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        state: stopped
+        dest: "{{ output_dir }}/stopped.pcap"
+        idle: 2
+      check_mode: true
+      register: r
+
+    - name: Save, then stop
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        state: stopped
+        dest: "{{ output_dir }}/stopped.pcap"
+        idle: 2
+      register: r2
+
+    - name: Stop again
+      chistokhinsv.gns3v3.gns3_capture:
+        project: "{{ project }}"
+        endpoints: "{{ pcs }}"
+        state: stopped
+        dest: "{{ output_dir }}/stopped.pcap"
+        idle: 2
+      register: r3
+
+    - name: Saved file
+      ansible.builtin.stat:
+        path: "{{ output_dir }}/stopped.pcap"
+      register: stopped_file
+
+    - ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.saved == {}
+          - r.capturing is false
+          - r2 is changed
+          - r2.capturing is false
+          - r2.link.capturing is false
+          - r2.saved.dest == stopped_file.stat.path
+          - r2.saved.ended == 'idle'
+          - stopped_file.stat.exists
+          - r3 is not changed
+          - r3.saved == {}
+
+  always:
+    - chistokhinsv.gns3v3.gns3_project:
+        name: "{{ project }}"
+        state: absent
+      ignore_errors: true
